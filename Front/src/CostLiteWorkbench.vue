@@ -336,6 +336,27 @@ function variableDataTypeText(dataType: unknown): string {
   return dictLabel("cost_variable_data_type", dataType);
 }
 
+/**
+ * 变量类型和运行时来源不是同一个维度：业务系统字典的运行值仍由宿主
+ * 传入，但在规则维护页必须明确显示为“字典下拉”，不能让 INPUT 把用户
+ * 误导成自由文本。
+ */
+function variableTypeText(variable: CostLiteRecord): string {
+  const optionSourceType = String(variable?.optionSourceType || "").toUpperCase();
+  const type = ["PLATFORM_DICT", "BUSINESS_DICT"].includes(optionSourceType)
+    ? "DICT"
+    : variable?.variableType || variable?.dataType;
+  return dictLabel("cost_variable_type", type) || String(type || "-");
+}
+
+function variableOptionSourceText(variable: CostLiteRecord): string {
+  const optionSourceType = String(variable?.optionSourceType || "").toUpperCase();
+  if (optionSourceType && optionSourceType !== "NONE") {
+    return optionSourceText(optionSourceType, variable?.dictType);
+  }
+  return variableSourceText(variable?.sourceType);
+}
+
 function sceneTypeText(sceneType: unknown): string {
   return dictLabel("cost_scene_type", sceneType);
 }
@@ -1041,13 +1062,17 @@ const variableRules: FormRules = {
 
 async function openVariableDialog(variable?: CostLiteRecord): Promise<void> {
   if (!selectedSceneId.value) return;
+  const optionSourceType = String(
+    variable?.optionSourceType || (variable?.dictType ? "PLATFORM_DICT" : "NONE"),
+  ).toUpperCase();
   resetObject(variableForm, {
     variableId: variable?.variableId,
     sceneId: selectedSceneId.value,
     groupId: variable?.groupId,
     variableCode: variable?.variableCode || "",
     variableName: variable?.variableName || "",
-    variableType: variable?.variableType || "NUMBER",
+    variableType: variable?.variableType
+      || (["PLATFORM_DICT", "BUSINESS_DICT"].includes(optionSourceType) ? "DICT" : "NUMBER"),
     sourceType: variable?.sourceType || "INPUT",
     sourceSystem: variable?.sourceSystem || "",
     dictType: variable?.dictType || "",
@@ -1086,6 +1111,9 @@ async function openVariableDialog(variable?: CostLiteRecord): Promise<void> {
   try {
     const detail = await api().getVariable(variable.variableId);
     resetObject(variableForm, { ...variableForm, ...detail, sceneId: selectedSceneId.value });
+    if (["PLATFORM_DICT", "BUSINESS_DICT"].includes(String(variableForm.optionSourceType || "").toUpperCase())) {
+      variableForm.variableType = "DICT";
+    }
   } catch (error) {
     ElMessage.error(errorMessage(error, "要素详情加载失败"));
   } finally {
@@ -1101,12 +1129,17 @@ function handleOptionSourceTypeChange(optionSourceType: string): void {
     variableForm.optionSourceCode = variableForm.optionSourceCode || variableForm.dictType || "";
     return;
   }
-  if (["BUSINESS_DICT", "BUSINESS_MASTER"].includes(normalized)
-    && String(variableForm.sourceType || "").toUpperCase() === "DICT") {
+  if (normalized === "BUSINESS_DICT") {
     variableForm.sourceType = "INPUT";
-    if (variableForm.variableType === "DICT") variableForm.variableType = "TEXT";
+    variableForm.variableType = "DICT";
+    variableForm.dictType = "";
+    return;
   }
-  if (["BUSINESS_DICT", "BUSINESS_MASTER"].includes(normalized)) {
+  if (normalized === "BUSINESS_MASTER") {
+    if (String(variableForm.sourceType || "").toUpperCase() === "DICT") {
+      variableForm.sourceType = "INPUT";
+      if (variableForm.variableType === "DICT") variableForm.variableType = "TEXT";
+    }
     variableForm.dictType = "";
   }
 }
@@ -2931,11 +2964,11 @@ onMounted(initialize);
               </template>
             </el-table-column>
             <el-table-column prop="groupName" label="分组" min-width="100" />
-            <el-table-column label="来源" width="100">
-              <template #default="{ row }">{{ variableSourceText(row.sourceType) }}</template>
+            <el-table-column label="选项来源" width="120">
+              <template #default="{ row }">{{ variableOptionSourceText(row) }}</template>
             </el-table-column>
             <el-table-column label="类型" width="90">
-              <template #default="{ row }">{{ variableDataTypeText(row.dataType) }}</template>
+              <template #default="{ row }">{{ variableTypeText(row) }}</template>
             </el-table-column>
             <el-table-column label="状态" width="78">
               <template #default="{ row }">
@@ -3266,9 +3299,9 @@ onMounted(initialize);
             </el-table-column>
             <el-table-column label="类型/来源" min-width="125">
               <template #default="{ row }">
-                <div>{{ variableDataTypeText(row.dataType || row.variableType) }}</div>
-                <div class="cell-subtitle">值：{{ variableSourceText(row.variableSourceType || row.sourceType) }}</div>
-                <div class="cell-subtitle">选项：{{ optionSourceText(row.optionSourceType, row.dictType) }}</div>
+                <div>{{ variableTypeText(row) }}</div>
+                <div class="cell-subtitle">运行值：{{ variableSourceText(row.variableSourceType || row.sourceType) }}</div>
+                <div class="cell-subtitle">选项：{{ variableOptionSourceText(row) }}</div>
               </template>
             </el-table-column>
             <el-table-column label="使用角色" min-width="170">
@@ -3323,9 +3356,9 @@ onMounted(initialize);
             <el-table-column prop="groupName" label="分组" min-width="110" />
             <el-table-column label="类型/来源" min-width="135">
               <template #default="{ row }">
-                <div>{{ variableDataTypeText(row.dataType || row.variableType) }}</div>
-                <div class="cell-subtitle">值：{{ variableSourceText(row.sourceType) }}</div>
-                <div class="cell-subtitle">选项：{{ optionSourceText(row.optionSourceType, row.dictType) }}</div>
+                <div>{{ variableTypeText(row) }}</div>
+                <div class="cell-subtitle">运行值：{{ variableSourceText(row.sourceType) }}</div>
+                <div class="cell-subtitle">选项：{{ variableOptionSourceText(row) }}</div>
               </template>
             </el-table-column>
           </el-table>
@@ -3373,8 +3406,8 @@ onMounted(initialize);
           <el-form-item v-if="['BUSINESS_DICT', 'BUSINESS_MASTER'].includes(variableForm.optionSourceType)" label="选项配置JSON" class="span-2">
             <el-input v-model="variableForm.optionConfigJson" type="textarea" :rows="2" placeholder="可选；仅放适配器路由/字段配置，不放业务数据明细" />
           </el-form-item>
-          <template v-if="variableForm.sourceType === 'DICT' || variableForm.variableType === 'DICT'">
-            <el-form-item label="字典类型"><el-input v-model="variableForm.dictType" placeholder="例如 cost_business_domain" /></el-form-item>
+          <template v-if="variableForm.sourceType === 'DICT'">
+            <el-form-item label="核算字典类型"><el-input v-model="variableForm.dictType" placeholder="例如 cost_business_domain" /></el-form-item>
           </template>
           <template v-if="variableForm.sourceType === 'REMOTE'">
             <el-form-item label="远程接口" class="span-2"><el-input v-model="variableForm.remoteApi" /></el-form-item>

@@ -151,7 +151,7 @@ interface CostLiteRequest {
 
 对于货种、客户、船舶等高基数要素，宿主应在变量上配置 `BUSINESS_DICT` 或 `BUSINESS_MASTER` 选项来源，并实现后端 `CostLiteOptionProvider`，返回编码、名称、禁用状态和分页信息；工作台只保存稳定编码，不把业务表复制进轻量库。平台字典使用 `PLATFORM_DICT`，从当前计费库的 `cost_*` 字典读取。
 
-接入业务选项时，变量的运行时 `sourceType` 与规则编辑器的 `optionSourceType` 必须分开：业务字典通常是 `sourceType=INPUT`、`optionSourceType=BUSINESS_DICT`，不能把宿主业务字典误标成轻量平台 `DICT`。后端会复核目录编码、停用选项和配置 JSON。
+接入业务选项时，变量的 `variableType`、运行时 `sourceType` 与规则编辑器的 `optionSourceType` 必须分开：业务字典要在维护页显示为字典下拉（`variableType=DICT`），运行时通常是 `sourceType=INPUT`，选项来源是 `optionSourceType=BUSINESS_DICT`；不能把宿主业务字典误标成轻量平台 `sourceType=DICT`。后端会复核目录编码、停用选项和配置 JSON。
 
 ## 9. 构建验证
 

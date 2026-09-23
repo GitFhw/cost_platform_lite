@@ -80,6 +80,26 @@ test("matrix columns follow configured fee variables and exclude master/date/tie
   assert.deepEqual(columns[0].operators.map((item) => item.value), ["EQ", "IN"]);
 });
 
+test("business dictionary keeps dictionary matrix semantics when runtime value is INPUT", () => {
+  const columns = matrixColumnsFromVariables([{
+    variableCode: "companyCode",
+    variableName: "协力公司",
+    variableType: "DICT",
+    sourceType: "INPUT",
+    dataType: "STRING",
+    optionSourceType: "BUSINESS_DICT",
+    options: [
+      { label: "振达", value: "ZHENDA" },
+      { label: "德康", value: "DEKANG" },
+    ],
+    hasOptionSnapshot: true,
+  }]);
+  assert.equal(columns.length, 1);
+  assert.equal(columns[0].matrixType, "option");
+  assert.equal(columns[0].optionSourceType, "BUSINESS_DICT");
+  assert.deepEqual(columns[0].operators.map((item) => item.value), ["EQ", "IN"]);
+});
+
 test("simple fixed rule maps to explicit wildcard cells and round-trips to EQ conditions", () => {
   const columns = matrixColumnsFromVariables(variables);
   const row = ruleToMatrixRow(fixedRule, columns);
