@@ -307,7 +307,7 @@ cost:
       allow-unconfigured-types: true
 ```
 
-其中 `SYSTEM` 指当前 Jar 连接的轻量库字典表，不是读取宿主数据库。宿主如果要提供业务选项，实现 `com.costplatform.lite.extension.CostLiteOptionProvider` Bean：`supports` 按 `optionSourceType + optionSourceCode` 路由，`query` 返回 `CostLiteOptionPage`。返回的 `value` 是规则保存的业务编码，`label` 只用于页面显示，`optionConfigJson` 只放字段映射或路由配置，不放业务数据明细。
+其中 `SYSTEM` 指当前 Jar 连接的轻量库字典表，不是读取宿主数据库。宿主如果要提供业务选项，实现 `com.costplatform.lite.extension.CostLiteOptionProvider` Bean：`supports` 按 `optionSourceType + optionSourceCode` 路由，`query` 返回 `CostLiteOptionPage`。返回的 `value` 是规则保存的业务编码，`label` 只用于页面显示，`optionConfigJson` 只放字段映射或路由配置，不放业务数据明细。`CostLiteOptionPage` 会返回 `hasPageMetadata` 和 `hasOptionSnapshot`：当本次查询已经返回完整且有界的选项快照时，构造器中的 `hasMore` 必须为 `false`，工作台才会将业务字典生成动态矩阵列；高基数或仍有下一页的选项会安全地留在高级规则中。
 
 费目还需要单独执行“设置要素”。规则编辑器只展示当前费目已配置的要素，条件值选择器再依据该要素的选项来源显示平台字典、业务字典或业务主数据；规则后端会再次校验费目—要素关系，避免从整个场景变量池任意引用。
 

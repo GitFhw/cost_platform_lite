@@ -10,6 +10,10 @@ public class CostLiteOptionPage {
     private List<CostLiteOption> rows = new ArrayList<>();
     private long total;
     private boolean hasMore;
+    /** Whether total/hasMore describe a complete, authoritative page contract. */
+    private boolean hasPageMetadata = true;
+    /** Whether rows are a complete bounded option snapshot for matrix columns. */
+    private boolean hasOptionSnapshot;
 
     public CostLiteOptionPage() {
     }
@@ -18,6 +22,8 @@ public class CostLiteOptionPage {
         this.rows = rows == null ? new ArrayList<>() : rows;
         this.total = total;
         this.hasMore = hasMore;
+        this.hasPageMetadata = true;
+        this.hasOptionSnapshot = !hasMore;
     }
 
     public List<CostLiteOption> getRows() {
@@ -42,5 +48,21 @@ public class CostLiteOptionPage {
 
     public void setHasMore(boolean hasMore) {
         this.hasMore = hasMore;
+    }
+
+    public boolean isHasPageMetadata() {
+        return hasPageMetadata;
+    }
+
+    public void setHasPageMetadata(boolean hasPageMetadata) {
+        this.hasPageMetadata = hasPageMetadata;
+    }
+
+    public boolean isHasOptionSnapshot() {
+        return hasOptionSnapshot;
+    }
+
+    public void setHasOptionSnapshot(boolean hasOptionSnapshot) {
+        this.hasOptionSnapshot = hasOptionSnapshot;
     }
 }
