@@ -13,6 +13,8 @@ export * from "./costLiteApi";
 export * from "./operatorPolicy.js";
 export * from "./rateMatrix.js";
 export { CostLiteWorkbench };
+export { default as JsonEditor } from "./JsonEditor.vue";
+export { default as JsonDiffViewer } from "./JsonDiffViewer.vue";
 export { RateMatrixEditor };
 
 export interface CostLiteUiOptions {

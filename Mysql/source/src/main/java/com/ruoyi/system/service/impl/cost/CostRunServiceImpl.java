@@ -384,7 +384,7 @@ public class CostRunServiceImpl implements ICostRunService {
         }
         Map<String, Object> input = parseObjectJson(bo.getInputJson(), "试算输入必须是 JSON 对象");
         CostSimulationRecord record = executeAndPersistSimulation(snapshot, input, "", billMonth,
-                targetFees, executionFees, includeExplain);
+                targetFees, executionFees, includeExplain, isSceneSimulation(bo));
         return selectSimulationDetail(record.getSimulationId());
     }
 
@@ -408,7 +408,7 @@ public class CostRunServiceImpl implements ICostRunService {
             Map<String, Object> input = inputs.get(i);
             String bizNo = resolveBizNo(input, i + 1);
             records.add(executeAndPersistSimulation(snapshot, input, bizNo, billMonth,
-                    targetFees, executionFees, includeExplain));
+                    targetFees, executionFees, includeExplain, isSceneSimulation(bo)));
         }
 
         enrichSimulationRecords(records);
@@ -431,7 +431,9 @@ public class CostRunServiceImpl implements ICostRunService {
                                                              String bizNo, String billMonth,
                                                              List<RuntimeFee> targetFees,
                                                              List<RuntimeFee> executionFees,
-                                                             boolean includeExplain) {
+                                                             boolean includeExplain, boolean sceneScope) {
+        long startedAt = System.nanoTime();
+        Map<String, Object> simulationMetadata = buildSimulationMetadata(targetFees, executionFees, sceneScope);
         Date now = DateUtils.getNowDate();
         String operator = resolveOperator();
         CostSimulationRecord record = new CostSimulationRecord();
@@ -441,6 +443,9 @@ public class CostRunServiceImpl implements ICostRunService {
         record.setBillMonth(billMonth);
         record.setSimulationNo(buildRunNo("SIM"));
         record.setInputJson(writeJson(input));
+        record.setFeeScope(sceneScope ? "ALL" : targetFees.size() == 1 ? "SINGLE" : "MULTIPLE");
+        record.setFeeName(sceneScope ? "" : targetFees.stream()
+                .map(fee -> firstNonBlank(fee.feeName, fee.feeCode)).collect(Collectors.joining("、")));
         record.setCreateBy(operator);
         record.setCreateTime(now);
         try {
@@ -448,24 +453,50 @@ public class CostRunServiceImpl implements ICostRunService {
                     executionFees, includeExplain);
             appendSimulationScope(executionResult, snapshot, targetFees, executionFees);
             record.setVariableJson(writeJson(executionResult.variableView));
-            record.setExplainJson(writeJson(executionResult.explainView));
+            record.setExplainJson(writeJson(includeExplain ? executionResult.explainView : Collections.emptyMap()));
             record.setResultJson(writeJson(executionResult.resultView));
             record.setStatus(SIMULATION_STATUS_SUCCESS);
             record.setErrorMessage("");
-            simulationRecordMapper.insert(record);
-            return record;
+            long durationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+            record.setDurationMs(durationMs);
+            simulationMetadata.put("durationMs", durationMs);
+            executionResult.resultView.putAll(simulationMetadata);
+            record.setResultJson(writeJson(executionResult.resultView));
         } catch (Exception e) {
             record.setVariableJson(writeJson(Collections.emptyMap()));
-            record.setExplainJson(writeJson(Collections.singletonMap("error", e.getMessage())));
-            record.setResultJson(writeJson(Collections.emptyMap()));
+            String failureMessage = firstNonBlank(e.getMessage(), e.getClass().getSimpleName());
+            record.setExplainJson(writeJson(includeExplain
+                    ? Collections.singletonMap("error", failureMessage) : Collections.emptyMap()));
+            long durationMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+            record.setDurationMs(durationMs);
+            simulationMetadata.put("durationMs", durationMs);
+            record.setResultJson(writeJson(simulationMetadata));
             record.setStatus(SIMULATION_STATUS_FAILED);
-            record.setErrorMessage(limitLength(e.getMessage(), 1000));
-            simulationRecordMapper.insert(record);
-            if (StringUtils.isEmpty(bizNo)) {
-                throw e instanceof ServiceException ? (ServiceException) e : new ServiceException("试算执行失败：" + e.getMessage());
-            }
-            return record;
+            record.setErrorMessage(limitLength(failureMessage, 1000));
         }
+        // 业务执行失败也作为试算结果返回，确保外层事务提交失败日志。持久化异常继续向外抛出。
+        simulationRecordMapper.insert(record);
+        return record;
+    }
+
+    private boolean isSceneSimulation(CostSimulationExecuteBo bo) {
+        return bo.getFeeId() == null && StringUtils.isEmpty(bo.getFeeCode())
+                && (bo.getFeeIds() == null || bo.getFeeIds().stream().allMatch(Objects::isNull));
+    }
+
+    /** 元数据复用 result_json，兼容已有 MySQL / Oracle 表结构。 */
+    private Map<String, Object> buildSimulationMetadata(List<RuntimeFee> targets, List<RuntimeFee> execution,
+                                                         boolean sceneScope) {
+        LinkedHashMap<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("feeScope", sceneScope ? "ALL" : "SELECTED");
+        metadata.put("simulationScope", sceneScope ? "ALL" : targets.size() == 1 ? "SINGLE" : "MULTIPLE");
+        metadata.put("targetFeeCodes", targets.stream().map(fee -> fee.feeCode).collect(Collectors.toList()));
+        metadata.put("targetFeeNames", targets.stream().map(fee -> firstNonBlank(fee.feeName, fee.feeCode)).collect(Collectors.toList()));
+        metadata.put("executionFeeCodes", execution.stream().map(fee -> fee.feeCode).collect(Collectors.toList()));
+        metadata.put("dependentFeeCodes", execution.stream().map(fee -> fee.feeCode)
+                .filter(code -> targets.stream().noneMatch(fee -> Objects.equals(fee.feeCode, code)))
+                .collect(Collectors.toList()));
+        return metadata;
     }
 
     /**
@@ -1408,7 +1439,7 @@ public class CostRunServiceImpl implements ICostRunService {
             preferDraftSnapshotWhenVersionMissing(snapshotMode));
         List<RuntimeFee> targetFees = resolveTargetRuntimeFees(snapshot, feeIds, feeId, feeCode);
         boolean allFeeScope = isAllFeeScope(snapshot, targetFees);
-        List<RuntimeFee> executionFees = allFeeScope ? snapshot.fees : resolveFeeExecutionChains(snapshot, targetFees);
+        List<RuntimeFee> executionFees = resolveFeeExecutionChains(snapshot, targetFees);
         List<RuntimeRule> rules = targetFees.stream()
                 .flatMap(item -> snapshot.rulesByFeeCode.getOrDefault(item.feeCode, Collections.emptyList()).stream())
                 .collect(Collectors.toList());
@@ -1467,7 +1498,7 @@ public class CostRunServiceImpl implements ICostRunService {
             preferDraftSnapshotWhenVersionMissing(bo.getSnapshotMode()));
         List<RuntimeFee> targetFees = resolveTargetRuntimeFees(snapshot, bo.getFeeIds(), bo.getFeeId(), bo.getFeeCode());
         boolean allFeeScope = isAllFeeScope(snapshot, targetFees);
-        List<RuntimeFee> executionFees = allFeeScope ? snapshot.fees : resolveFeeExecutionChains(snapshot, targetFees);
+        List<RuntimeFee> executionFees = resolveFeeExecutionChains(snapshot, targetFees);
         List<Map<String, Object>> inputs = parseInlineCalculationInputs(bo.getInputJson());
         String billMonth = StringUtils.isEmpty(bo.getBillMonth()) ? "" : bo.getBillMonth();
         boolean includeExplain = Boolean.TRUE.equals(bo.getIncludeExplain());
@@ -1943,7 +1974,7 @@ public class CostRunServiceImpl implements ICostRunService {
 
     private ExecutionResult executeSingle(RuntimeSnapshot snapshot, String taskNo, String billMonth,
                                           Map<String, Object> input, List<RuntimeFee> targetFees, boolean includeExplain) {
-        List<RuntimeFee> feesToExecute = targetFees == null || targetFees.isEmpty() ? snapshot.fees : targetFees;
+        List<RuntimeFee> feesToExecute = resolveFeeExecutionChains(snapshot, targetFees);
         LinkedHashMap<String, Object> baseContext = new LinkedHashMap<>(input);
         baseContext.put("billMonth", billMonth);
         baseContext.put("sceneCode", snapshot.sceneCode);
@@ -2134,11 +2165,10 @@ public class CostRunServiceImpl implements ICostRunService {
         if (snapshot == null) {
             return Collections.emptyList();
         }
-        if (targetFees == null || targetFees.isEmpty() || isAllFeeScope(snapshot, targetFees)) {
-            return snapshot.fees == null ? Collections.emptyList() : snapshot.fees;
-        }
+        List<RuntimeFee> requestedFees = targetFees == null || targetFees.isEmpty()
+                ? snapshot.fees : targetFees;
         LinkedHashMap<String, RuntimeFee> orderedFees = new LinkedHashMap<>();
-        for (RuntimeFee targetFee : targetFees) {
+        for (RuntimeFee targetFee : requestedFees) {
             if (targetFee != null) {
                 collectFeeExecutionDependency(snapshot, targetFee.feeCode, orderedFees, new LinkedHashSet<>());
             }
@@ -2248,10 +2278,16 @@ public class CostRunServiceImpl implements ICostRunService {
             return;
         }
         if (!dependencyStack.add(feeCode)) {
-            throw new ServiceException("费用公式存在循环依赖：" + String.join(" -> ", dependencyStack) + " -> " + feeCode);
+            throw new ServiceException("费目存在循环依赖：" + String.join(" -> ", dependencyStack) + " -> " + feeCode);
         }
         try {
             for (RuntimeRule rule : snapshot.rulesByFeeCode.getOrDefault(feeCode, Collections.emptyList())) {
+                for (String prerequisite : com.ruoyi.system.service.cost.execution.CostFeePrerequisiteSupport.feeCodes(rule.pricingConfig)) {
+                    if (!snapshot.feesByCode.containsKey(prerequisite)) {
+                        throw new ServiceException("前置费目不存在或未启用：" + prerequisite);
+                    }
+                    collectFeeExecutionDependency(snapshot, prerequisite, orderedFees, dependencyStack);
+                }
                 for (String dependencyFeeCode : extractExpressionFeeCodes(resolveRuleExpression(snapshot, rule))) {
                     if (!StringUtils.equals(feeCode, dependencyFeeCode)) {
                         collectFeeExecutionDependency(snapshot, dependencyFeeCode, orderedFees, dependencyStack);

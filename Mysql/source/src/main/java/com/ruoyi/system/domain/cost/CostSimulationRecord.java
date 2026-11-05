@@ -117,4 +117,14 @@ public class CostSimulationRecord implements Serializable {
      */
     @TableField(exist = false)
     private String versionNo;
+
+    /** 试算范围：ALL / SINGLE / MULTIPLE。 */
+    @TableField("fee_scope")
+    private String feeScope;
+
+    @TableField("fee_name")
+    private String feeName;
+
+    @TableField("duration_ms")
+    private Long durationMs;
 }

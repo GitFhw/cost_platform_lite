@@ -9,6 +9,8 @@ import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.system.domain.cost.*;
 import com.ruoyi.system.domain.cost.bo.CostRuleCopyBo;
+import com.ruoyi.system.domain.cost.bo.CostRuleBatchSaveBo;
+import com.ruoyi.system.domain.vo.CostRuleBatchVo;
 import com.ruoyi.system.domain.cost.bo.CostRuleSaveBo;
 import com.ruoyi.system.domain.cost.bo.CostRuleTierPreviewBo;
 import com.ruoyi.system.domain.vo.CostRuleConflictVo;
@@ -19,10 +21,12 @@ import com.ruoyi.system.service.cost.ICostExpressionService;
 import com.ruoyi.system.service.cost.ICostRuleService;
 import com.ruoyi.system.service.cost.dictionary.CostDictionaryProvider;
 import com.ruoyi.system.service.cost.execution.CostConditionValueSupport;
+import com.ruoyi.system.service.cost.execution.CostFeePrerequisiteSupport;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 import static com.ruoyi.system.service.cost.constant.CostDomainConstants.*;
 import static com.ruoyi.system.service.cost.execution.CostExecutionConstants.RULE_TYPE_FORMULA;
@@ -30,6 +34,8 @@ import static com.ruoyi.system.service.cost.execution.CostExecutionConstants.RUL
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
 /**
@@ -95,6 +101,119 @@ public class CostRuleServiceImpl implements ICostRuleService {
     @Override
     public List<CostRule> selectRuleList(CostRule rule) {
         return ruleMapper.selectRuleList(rule);
+    }
+
+    @Override
+    @Transactional(transactionManager = "costLiteTransactionManager", rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public CostRuleBatchVo selectRuleBatch(Long sceneId, Long feeId) {
+        lockAndValidateFee(sceneId, feeId);
+        return loadRuleBatch(sceneId, feeId);
+    }
+
+    @Override
+    @Transactional(transactionManager = "costLiteTransactionManager", rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
+    public CostRuleBatchVo saveRuleBatch(CostRuleBatchSaveBo request) {
+        if (request == null || request.getRules() == null || request.getRules().size() > 500) {
+            throw new ServiceException("规则列表不能为空且单次最多保存500条规则");
+        }
+        lockAndValidateFee(request.getSceneId(), request.getFeeId());
+        CostRuleBatchVo before = loadRuleBatch(request.getSceneId(), request.getFeeId());
+        if (request.getExpectedFingerprint() != null
+                && !Objects.equals(request.getExpectedFingerprint(), before.getFingerprint())) {
+            throw new ServiceException("费率表已被其他操作修改，请刷新后重新编辑；本次修改未保存");
+        }
+        Map<Long, CostRuleSaveBo> current = new HashMap<>();
+        for (CostRuleSaveBo row : before.getRules()) {
+            current.put(row.getRuleId(), row);
+        }
+        Set<Long> updateIds = new HashSet<>();
+        Set<String> codes = new HashSet<>();
+        for (CostRuleSaveBo row : request.getRules()) {
+            if (row == null || !Objects.equals(row.getFeeId(), request.getFeeId())
+                    || (row.getSceneId() != null && !Objects.equals(row.getSceneId(), request.getSceneId()))) {
+                throw new ServiceException("批量规则必须全部属于当前场景和费目");
+            }
+            row.setSceneId(request.getSceneId());
+            if (row.getRuleId() != null && (!current.containsKey(row.getRuleId()) || !updateIds.add(row.getRuleId()))) {
+                throw new ServiceException("批量修改的规则不存在、归属不一致或主键重复");
+            }
+            if (StringUtils.isEmpty(row.getRuleCode()) || !codes.add(row.getRuleCode())) {
+                throw new ServiceException("批量保存的规则编码不能为空或重复");
+            }
+        }
+        LinkedHashSet<Long> deleteIds = new LinkedHashSet<>();
+        if (request.getDeleteRuleIds() != null) {
+            if (request.getDeleteRuleIds().size() > 500) {
+                throw new ServiceException("单次最多删除500条规则");
+            }
+            for (Long id : request.getDeleteRuleIds()) {
+                if (id == null || !current.containsKey(id) || updateIds.contains(id) || !deleteIds.add(id)) {
+                    throw new ServiceException("待删除规则不存在、归属不一致、主键重复或同时被修改");
+                }
+            }
+        }
+        for (CostRuleSaveBo row : request.getRules()) {
+            if (!checkRuleCodeUnique(row)) {
+                throw new ServiceException("同一场景下规则编码已存在：" + row.getRuleCode());
+            }
+            int changed = row.getRuleId() == null ? insertRule(row, false) : updateRule(row, false);
+            if (changed != 1) {
+                throw new ServiceException("规则保存失败，请刷新后重试");
+            }
+        }
+        // Save first so replacement rows may still use the fee's existing derived input contract.
+        // Governance rejection also rolls all new/updated rows back in the outer transaction.
+        if (!deleteIds.isEmpty()) {
+            deleteRuleByIds(deleteIds.toArray(new Long[0]));
+        } else if (!request.getRules().isEmpty()) {
+            rebuildFeeVariableContracts(Collections.singleton(request.getFeeId()));
+        }
+        return loadRuleBatch(request.getSceneId(), request.getFeeId());
+    }
+
+    private void lockFee(Long feeId) {
+        if (feeId == null || feeMapper.selectFeeIdForUpdate(feeId) == null) {
+            throw new ServiceException("所属费用不存在，请重新选择费用");
+        }
+    }
+
+    private void lockAndValidateFee(Long sceneId, Long feeId) {
+        lockFee(feeId);
+        CostFeeItem fee = feeMapper.selectById(feeId);
+        if (sceneId == null || fee == null || !Objects.equals(sceneId, fee.getSceneId())) {
+            throw new ServiceException("规则所属场景必须与费用所属场景一致");
+        }
+    }
+
+    private CostRuleBatchVo loadRuleBatch(Long sceneId, Long feeId) {
+        List<CostRule> entities = ruleMapper.selectList(Wrappers.<CostRule>lambdaQuery()
+                .eq(CostRule::getSceneId, sceneId).eq(CostRule::getFeeId, feeId));
+        entities = entities == null ? new ArrayList<>() : new ArrayList<>(entities);
+        entities.sort(Comparator.comparing(CostRule::getRuleId));
+        List<CostRuleSaveBo> rules = new ArrayList<>();
+        for (CostRule entity : entities) {
+            rules.add(selectRuleDetail(entity.getRuleId()));
+        }
+        CostRuleBatchVo result = new CostRuleBatchVo();
+        result.setSceneId(sceneId);
+        result.setFeeId(feeId);
+        result.setRules(rules);
+        try {
+            // BOs contain all persisted rule/condition/tier fields, including disabled and advanced content.
+            byte[] json = objectMapper.writer()
+                    .with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                    .writeValueAsBytes(rules);
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(json);
+            StringBuilder fingerprint = new StringBuilder(digest.length * 2);
+            for (byte value : digest) {
+                fingerprint.append(Character.forDigit((value >>> 4) & 15, 16));
+                fingerprint.append(Character.forDigit(value & 15, 16));
+            }
+            result.setFingerprint(fingerprint.toString());
+        } catch (JsonProcessingException | NoSuchAlgorithmException ex) {
+            throw new ServiceException("费率表并发校验信息生成失败");
+        }
+        return result;
     }
 
     /**
@@ -177,12 +296,19 @@ public class CostRuleServiceImpl implements ICostRuleService {
      * 新增规则
      */
     @Override
-    @Transactional(transactionManager = "costLiteTransactionManager", rollbackFor = Exception.class)
+    @Transactional(transactionManager = "costLiteTransactionManager", rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public int insertRule(CostRuleSaveBo rule) {
+        return insertRule(rule, true);
+    }
+
+    private int insertRule(CostRuleSaveBo rule, boolean rebuildContracts) {
+        lockFee(rule.getFeeId());
         CostRule entity = buildAndValidateRule(rule, false);
         int rows = ruleMapper.insert(entity);
         saveChildren(entity.getRuleId(), entity.getSceneId(), rule);
-        rebuildFeeVariableContracts(Collections.singleton(entity.getFeeId()));
+        if (rebuildContracts) {
+            rebuildFeeVariableContracts(Collections.singleton(entity.getFeeId()));
+        }
         return rows;
     }
 
@@ -190,12 +316,29 @@ public class CostRuleServiceImpl implements ICostRuleService {
      * 修改规则
      */
     @Override
-    @Transactional(transactionManager = "costLiteTransactionManager", rollbackFor = Exception.class)
+    @Transactional(transactionManager = "costLiteTransactionManager", rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public int updateRule(CostRuleSaveBo rule) {
+        return updateRule(rule, true);
+    }
+
+    private int updateRule(CostRuleSaveBo rule, boolean rebuildContracts) {
         if (rule.getRuleId() == null) {
             throw new ServiceException("规则主键不能为空");
         }
         CostRule current = ruleMapper.selectById(rule.getRuleId());
+        if (current == null) {
+            throw new ServiceException("规则不存在，请刷新后重试");
+        }
+        TreeSet<Long> feeIds = new TreeSet<>();
+        feeIds.add(current.getFeeId());
+        if (rule.getFeeId() != null) {
+            feeIds.add(rule.getFeeId());
+        }
+        feeIds.forEach(this::lockFee);
+        CostRule lockedCurrent = ruleMapper.selectFreshById(rule.getRuleId());
+        if (lockedCurrent == null || !Objects.equals(current.getFeeId(), lockedCurrent.getFeeId())) {
+            throw new ServiceException("规则归属已被修改，请刷新后重试");
+        }
         validateDisableBeforeUpdate(rule);
         CostRule entity = buildAndValidateRule(rule, true);
         int rows = ruleMapper.updateById(entity);
@@ -205,7 +348,9 @@ public class CostRuleServiceImpl implements ICostRuleService {
             rebuildFeeIds.add(current.getFeeId());
         }
         rebuildFeeIds.add(entity.getFeeId());
-        rebuildFeeVariableContracts(rebuildFeeIds);
+        if (rebuildContracts) {
+            rebuildFeeVariableContracts(rebuildFeeIds);
+        }
         return rows;
     }
 
@@ -216,7 +361,7 @@ public class CostRuleServiceImpl implements ICostRuleService {
      * 仅开放新规则基础信息和条件值覆盖。
      */
     @Override
-    @Transactional(transactionManager = "costLiteTransactionManager", rollbackFor = Exception.class)
+    @Transactional(transactionManager = "costLiteTransactionManager", rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public int copyRule(CostRuleCopyBo request) {
         CostRuleSaveBo source = selectRuleDetail(request.getSourceRuleId());
         if (StringUtils.isNull(source)) {
@@ -250,7 +395,10 @@ public class CostRuleServiceImpl implements ICostRuleService {
         Long sceneId = resolveSceneId(rule);
         validateVariableReference(sceneId, rule.getQuantityVariableCode(), "计量变量");
         validateFeeVariableReference(rule.getFeeId(), sceneId, rule.getQuantityVariableCode(), "计量变量");
-        validatePricing(rule);
+        validatePricing(rule, true);
+        if (!CostFeePrerequisiteSupport.feeCodes(rule.getPricingConfig()).isEmpty()) {
+            throw new ServiceException("此规则配置了前置费目，请使用费目或场景试算联算，以校验真实的基础费命中结果");
+        }
         validateConditions(sceneId, rule.getFeeId(), rule.getConditions());
         validateTiers(rule);
 
@@ -521,14 +669,27 @@ public class CostRuleServiceImpl implements ICostRuleService {
      * 删除前先执行治理预检查，避免已进入发布/追溯链路的规则被误删。
      */
     @Override
-    @Transactional(transactionManager = "costLiteTransactionManager", rollbackFor = Exception.class)
+    @Transactional(transactionManager = "costLiteTransactionManager", rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public int deleteRuleByIds(Long[] ruleIds) {
         if (ruleIds == null || ruleIds.length == 0) {
             return 0;
         }
         LinkedHashSet<Long> rebuildFeeIds = new LinkedHashSet<>();
+        Map<Long, Long> originalFeeIds = new HashMap<>();
+        TreeSet<Long> lockedFeeIds = new TreeSet<>();
         for (Long ruleId : ruleIds) {
             CostRule rule = ruleMapper.selectById(ruleId);
+            if (rule != null) {
+                originalFeeIds.put(ruleId, rule.getFeeId());
+                lockedFeeIds.add(rule.getFeeId());
+            }
+        }
+        lockedFeeIds.forEach(this::lockFee);
+        for (Long ruleId : ruleIds) {
+            CostRule rule = ruleMapper.selectFreshById(ruleId);
+            if (rule != null && !Objects.equals(originalFeeIds.get(ruleId), rule.getFeeId())) {
+                throw new ServiceException("规则归属已被修改，请刷新后重试");
+            }
             if (rule != null && rule.getFeeId() != null) {
                 rebuildFeeIds.add(rule.getFeeId());
             }
@@ -590,8 +751,26 @@ public class CostRuleServiceImpl implements ICostRuleService {
      * 按规则类型校验结构化定价配置
      */
     private void validatePricing(CostRuleSaveBo request) {
+        validatePricing(request, false);
+    }
+
+    private void validatePricing(CostRuleSaveBo request, boolean preview) {
         String ruleType = request.getRuleType();
         Map<String, Object> pricingConfig = request.getPricingConfig() == null ? new LinkedHashMap<>() : request.getPricingConfig();
+        CostFeePrerequisiteSupport.mode(pricingConfig);
+        CostFeeItem owner = null;
+        for (String code : CostFeePrerequisiteSupport.feeCodes(pricingConfig)) {
+            if (owner == null) owner = feeMapper.selectById(request.getFeeId());
+            if (owner != null && code.equals(owner.getFeeCode())) {
+                throw new ServiceException("前置费目不能引用当前费目自身");
+            }
+            CostFeeItem prerequisite = feeMapper.selectOne(Wrappers.<CostFeeItem>lambdaQuery()
+                    .eq(CostFeeItem::getSceneId, request.getSceneId())
+                    .eq(CostFeeItem::getFeeCode, code));
+            if (prerequisite == null || !STATUS_ENABLED.equals(prerequisite.getStatus())) {
+                throw new ServiceException("前置费目必须是当前场景已启用的费目：" + code);
+            }
+        }
         String pricingMode = StringUtils.isEmpty(request.getPricingMode()) ? PRICING_MODE_TYPED : request.getPricingMode().toUpperCase();
         request.setPricingMode(pricingMode);
         if (RULE_TYPE_FIXED_RATE.equals(ruleType)) {
@@ -601,7 +780,16 @@ public class CostRuleServiceImpl implements ICostRuleService {
             validateFixedPricingConfig(request, pricingConfig, "amountValue", "固定金额");
         }
         if (RULE_TYPE_FORMULA.equals(ruleType)) {
-            bindAmountFormula(request);
+            if (preview && StringUtils.isEmpty(request.getAmountFormulaCode())
+                    && StringUtils.isNotEmpty(request.getAmountFormula())) {
+                // 临时表达式仅开放给预演；保存仍必须引用正式公式编码。
+                expressionService.analyzeExpression(request.getAmountFormula(), "V,C,I,F,T");
+                for (String code : expressionService.extractReferencedCodes(request.getAmountFormula(), loadSceneVariableMap(request.getSceneId()).keySet())) {
+                    validateFeeVariableReference(request.getFeeId(), request.getSceneId(), code, "公式变量");
+                }
+            } else {
+                bindAmountFormula(request);
+            }
         }
         if (RULE_TYPE_TIER_RATE.equals(ruleType)) {
             CostVariable quantityVariable = requireQuantityVariable(request);
@@ -750,8 +938,7 @@ public class CostRuleServiceImpl implements ICostRuleService {
         }
         CostVariable variable = variableMapper.selectOne(Wrappers.<CostVariable>lambdaQuery()
                 .eq(CostVariable::getSceneId, sceneId)
-                .eq(CostVariable::getVariableCode, StringUtils.trim(variableCode))
-                .last("limit 1"));
+                .eq(CostVariable::getVariableCode, StringUtils.trim(variableCode)));
         if (variable == null || variable.getVariableId() == null) {
             return;
         }
@@ -779,8 +966,7 @@ public class CostRuleServiceImpl implements ICostRuleService {
     private CostVariable getSceneVariable(Long sceneId, String variableCode, String fieldLabel) {
         CostVariable variable = variableMapper.selectOne(Wrappers.<CostVariable>lambdaQuery()
                 .eq(CostVariable::getSceneId, sceneId)
-                .eq(CostVariable::getVariableCode, variableCode)
-                .last("limit 1"));
+                .eq(CostVariable::getVariableCode, variableCode));
         if (StringUtils.isNull(variable)) {
             throw new ServiceException(fieldLabel + "不存在，请先在变量中心维护后再引用");
         }
@@ -1197,7 +1383,9 @@ public class CostRuleServiceImpl implements ICostRuleService {
         }
         String upperOperator = StringUtils.isEmpty(operatorCode) ? "" : operatorCode.toUpperCase();
         if (Arrays.asList("IN", "NOT_IN", "BETWEEN").contains(upperOperator)) {
-            return String.join(",", CostConditionValueSupport.splitValues(normalized));
+            return String.join(",", "BETWEEN".equals(upperOperator)
+                    ? CostConditionValueSupport.splitComparisonValues(normalized)
+                    : CostConditionValueSupport.splitValues(normalized));
         }
         return normalized;
     }

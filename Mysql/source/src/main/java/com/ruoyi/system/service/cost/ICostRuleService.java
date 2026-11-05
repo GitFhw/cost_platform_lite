@@ -2,6 +2,8 @@ package com.ruoyi.system.service.cost;
 
 import com.ruoyi.system.domain.cost.CostRule;
 import com.ruoyi.system.domain.cost.bo.CostRuleCopyBo;
+import com.ruoyi.system.domain.cost.bo.CostRuleBatchSaveBo;
+import com.ruoyi.system.domain.vo.CostRuleBatchVo;
 import com.ruoyi.system.domain.cost.bo.CostRuleSaveBo;
 import com.ruoyi.system.domain.cost.bo.CostRuleTierPreviewBo;
 import com.ruoyi.system.domain.vo.CostRuleConflictVo;
@@ -17,6 +19,10 @@ import java.util.Map;
  * @author HwFan
  */
 public interface ICostRuleService {
+    CostRuleBatchVo selectRuleBatch(Long sceneId, Long feeId);
+
+    CostRuleBatchVo saveRuleBatch(CostRuleBatchSaveBo request);
+
     /**
      * 查询规则列表
      */

@@ -365,6 +365,9 @@ create table if not exists cost_simulation_record (
   bill_month                 varchar(16)     not null default '' comment 'bill month, yyyy-MM',
   simulation_no              varchar(64)     not null comment '试算编号',
   input_json                 json            not null comment '试算输入数据',
+  fee_scope                  varchar(20)     default null comment '试算范围：ALL、SINGLE、MULTIPLE',
+  fee_name                   varchar(2000)   default null comment '本次试算目标费目名称',
+  duration_ms                bigint          default null comment '试算耗时（毫秒）',
   variable_json              json            default null comment '变量计算结果',
   explain_json               json            default null comment '试算解释结果，包括命中规则、阶梯、公式等',
   result_json                json            default null comment '试算输出结果',
@@ -527,6 +530,8 @@ from (
   union all select 3, '布尔', 'BOOLEAN', 'cost_variable_data_type', 'warning', 'N', '布尔数据'
   union all select 4, '日期', 'DATE', 'cost_variable_data_type', 'info', 'N', '日期数据'
   union all select 5, 'JSON', 'JSON', 'cost_variable_data_type', 'default', 'N', 'JSON 数据'
+  union all select 6, '日期时间', 'DATETIME', 'cost_variable_data_type', 'info', 'N', '保留到秒的日期时间'
+  union all select 7, '每日时刻', 'TIME_OF_DAY', 'cost_variable_data_type', 'info', 'N', '每日时刻，支持跨午夜时段条件'
   union all select 1, '无鉴权', 'NONE', 'cost_variable_auth_type', 'info', 'Y', '无需鉴权'
   union all select 2, 'Basic', 'BASIC', 'cost_variable_auth_type', 'primary', 'N', 'Basic 鉴权'
   union all select 3, 'Bearer Token', 'BEARER', 'cost_variable_auth_type', 'success', 'N', 'Bearer Token 鉴权'

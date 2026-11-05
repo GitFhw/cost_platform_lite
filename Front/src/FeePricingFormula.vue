@@ -1,0 +1,411 @@
+<script setup lang="ts">
+import JsonEditor from "./JsonEditor.vue";
+import { computed, reactive, ref, watch } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import ConditionValueEditor from "./ConditionValueEditor.vue";
+import { DATETIME_DATA_TYPES, NUMERIC_DATA_TYPES, TIME_DATA_TYPES, operatorOptionsForVariable, variableKind } from "./operatorPolicy.js";
+import type { CostLiteApi, CostLiteDictionary, CostLiteDictionaryOption, CostLiteRecord } from "./costLiteApi";
+
+const props = defineProps<{
+  api: CostLiteApi;
+  sceneId: number | string;
+  fee: CostLiteRecord;
+  rules: CostLiteRecord[];
+  formulas: CostLiteRecord[];
+  variables: CostLiteRecord[];
+  dictionaries: CostLiteDictionary;
+  optionMap: Record<string, CostLiteDictionaryOption[]>;
+  optionLoading: Record<string, boolean>;
+  fingerprint?: string;
+  blocked?: boolean;
+  blockedReason?: string;
+}>();
+const emit = defineEmits<{
+  saved: [];
+  advanced: [rule: CostLiteRecord];
+  options: [variable: CostLiteRecord, keyword: string];
+  assets: [];
+}>();
+const formulaRules = computed(() => props.rules.filter((rule) => rule.ruleType === "FORMULA"));
+const selection = ref("");
+const draft = reactive<CostLiteRecord>({});
+const source = ref<CostLiteRecord>({});
+const formulaSource = ref<CostLiteRecord>({});
+const assetMode = ref<"existing" | "new">("existing");
+const baseline = ref("");
+const saving = ref(false);
+const testing = ref(false);
+const loadingFormula = ref(false);
+const busy = computed(() => saving.value || testing.value);
+const testJson = ref("{}");
+const testResult = ref<CostLiteRecord>({});
+const advancedOpen = ref<string[]>([]);
+const savedCodeAwaitingIdentity = ref("");
+let detailRequest = 0;
+const snapshot = () => JSON.stringify({ draft, assetMode: assetMode.value });
+const hasUnsavedChanges = computed(() => Boolean(selection.value) && baseline.value !== snapshot());
+defineExpose({ hasUnsavedChanges, busy, discardChanges: () => loadSelection(selection.value) });
+const currentFormula = computed(() => props.formulas.find((formula) => formula.formulaCode === draft.amountFormulaCode));
+const supported = computed(() => Boolean(props.api.createFormula && props.api.getFormula && props.api.testFormula));
+const complexSource = computed(() => Boolean(source.value.ruleId) && (
+  source.value.matrixDetailUnavailable === true
+  || String(source.value.conditionLogic || "AND").toUpperCase() !== "AND"
+  || String(source.value.pricingMode || "TYPED").toUpperCase() !== "TYPED"
+  || (source.value.tiers || []).length > 0
+  || (source.value.conditions || []).some((condition: CostLiteRecord) =>
+    String(condition.status ?? "0") !== "0" || Number(condition.groupNo || 1) !== 1)
+));
+const variableMap = computed<Record<string, CostLiteRecord>>(() => Object.fromEntries(
+  props.variables.map((variable) => [variable.variableCode, variable]),
+));
+
+function code(prefix: string): string {
+  return `${prefix}_${String(props.fee.feeId)}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`.slice(0, 64);
+}
+
+function seedSample(conditions: CostLiteRecord[] = []): string {
+  const result: CostLiteRecord = {};
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const localDate = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const localTime = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  props.variables.forEach((variable) => {
+    const kind = variableKind(variable);
+    const dataType = String(variable.dataType || variable.variableType || "").toUpperCase();
+    const options = props.optionMap[variable.variableCode]
+      || props.dictionaries[String(variable.dictType || "")] || [];
+    const optionValue = options[0]?.value;
+    result[variable.variableCode] = NUMERIC_DATA_TYPES.has(dataType) ? (optionValue !== undefined && Number.isFinite(Number(optionValue)) ? Number(optionValue) : 10)
+      : ["BOOLEAN", "BOOL"].includes(dataType) ? (optionValue === undefined ? true : String(optionValue).toLowerCase() === "true")
+        : kind === "date" ? (TIME_DATA_TYPES.has(dataType) ? localTime
+          : ["YEAR_MONTH", "MONTH"].includes(dataType) ? localDate.slice(0, 7)
+            : DATETIME_DATA_TYPES.has(dataType) ? `${localDate} ${localTime}` : localDate)
+          : optionValue || "示例";
+  });
+  conditions.forEach((condition) => {
+    if (!condition.variableCode || !condition.compareValue) return;
+    const value = String(condition.compareValue).split(",")[0];
+    const dataType = String(variableMap.value[condition.variableCode]?.dataType || "").toUpperCase();
+    result[condition.variableCode] = NUMERIC_DATA_TYPES.has(dataType) ? Number(value)
+      : ["BOOLEAN", "BOOL"].includes(dataType) ? value.toLowerCase() === "true" : value;
+  });
+  return JSON.stringify(result, null, 2);
+}
+
+function loadSelection(value: string): void {
+  detailRequest++;
+  selection.value = value;
+  testResult.value = {};
+  formulaSource.value = {};
+  const existing = formulaRules.value.find((rule) => String(rule.ruleId) === value);
+  source.value = JSON.parse(JSON.stringify(existing || {}));
+  savedCodeAwaitingIdentity.value = "";
+  Object.keys(draft).forEach((key) => delete draft[key]);
+  Object.assign(draft, {
+    ...source.value,
+    ruleCode: existing?.ruleCode || code("FORMULA_RULE"),
+    ruleName: existing?.ruleName || `${props.fee.feeName || "费目"}金额公式`,
+    amountFormulaCode: existing?.amountFormulaCode || "",
+    amountFormula: existing?.amountFormula || "",
+    priority: Number(existing?.priority ?? (props.rules.length ? Math.max(...props.rules.map((rule) => Number(rule.priority || 0))) : 100)),
+    sortNo: Number(existing?.sortNo ?? (props.rules.length + 1) * 10),
+    status: existing?.status ?? "0",
+    conditions: JSON.parse(JSON.stringify(existing?.conditions || [])),
+    formulaName: `${props.fee.feeName || "费目"}金额公式`,
+    formulaCode: code("AMOUNT"),
+    businessFormula: "",
+    formulaExpr: existing?.amountFormula || "",
+  });
+  assetMode.value = existing?.amountFormula && !existing?.amountFormulaCode ? "new" : "existing";
+  testJson.value = seedSample(existing?.conditions);
+  baseline.value = snapshot();
+  if (existing?.amountFormulaCode) void loadFormula(existing.amountFormulaCode);
+}
+
+async function discardDraft(): Promise<boolean> {
+  if (!hasUnsavedChanges.value) return true;
+  return ElMessageBox.confirm("当前金额公式尚未保存，是否放弃本次修改？", "切换金额公式", {
+    confirmButtonText: "放弃修改", cancelButtonText: "继续编辑", type: "warning",
+  }).then(() => true).catch(() => false);
+}
+
+async function selectRule(value: string): Promise<void> {
+  if (value === selection.value || !(await discardDraft())) return;
+  loadSelection(value);
+}
+
+async function addFormulaRule(): Promise<void> {
+  if (!(await discardDraft())) return;
+  loadSelection("new");
+  assetMode.value = props.formulas.length ? "existing" : "new";
+  baseline.value = snapshot();
+}
+
+async function loadFormula(formulaCode: string): Promise<void> {
+  const request = ++detailRequest;
+  const formula = props.formulas.find((item) => item.formulaCode === formulaCode);
+  loadingFormula.value = true;
+  formulaSource.value = formula || {};
+  try {
+    if (formula?.formulaId && props.api.getFormula) {
+      const detail = await props.api.getFormula(formula.formulaId);
+      if (request !== detailRequest || draft.amountFormulaCode !== formulaCode) return;
+      formulaSource.value = detail;
+    }
+  } catch (error) {
+    if (request === detailRequest) ElMessage.error((error as Error).message || "公式详情加载失败");
+  } finally {
+    if (request === detailRequest) loadingFormula.value = false;
+  }
+}
+
+function insertVariable(variable: CostLiteRecord): void {
+  const token = `V.${variable.variableCode}`;
+  draft.formulaExpr = `${draft.formulaExpr || ""}${draft.formulaExpr ? " " : ""}${token}`;
+}
+
+function newCondition(): void {
+  draft.conditions.push({ variableCode: "", operatorCode: "EQ", compareValue: "", groupNo: 1, status: "0" });
+}
+
+function changeVariable(condition: CostLiteRecord): void {
+  const variable = variableMap.value[condition.variableCode] || {};
+  condition.operatorCode = variableKind(variable) === "option" ? "IN" : "EQ";
+  condition.compareValue = "";
+  condition.displayName = variable.variableName;
+  emit("options", variable, "");
+}
+
+function payload(): CostLiteRecord {
+  return {
+    ...JSON.parse(JSON.stringify(source.value)),
+    sceneId: props.sceneId,
+    feeId: props.fee.feeId,
+    ruleCode: draft.ruleCode,
+    ruleName: draft.ruleName,
+    ruleType: "FORMULA",
+    pricingMode: "TYPED",
+    conditionLogic: "AND",
+    priority: draft.priority,
+    sortNo: draft.sortNo,
+    status: draft.status,
+    amountFormulaCode: assetMode.value === "existing" ? draft.amountFormulaCode : "",
+    amountFormula: "",
+    quantityVariableCode: source.value.quantityVariableCode || "",
+    pricingConfig: source.value.pricingConfig || {},
+    conditions: draft.conditions.map((condition: CostLiteRecord, index: number) => ({ ...condition, sceneId: props.sceneId, sortNo: index + 1, groupNo: 1 })),
+    tiers: source.value.tiers || [],
+  };
+}
+
+async function save(): Promise<void> {
+  if (complexSource.value || saving.value || props.blocked) return;
+  if (savedCodeAwaitingIdentity.value && !source.value.ruleId) {
+    ElMessage.warning("此公式已应用到费目，请刷新当前费目后继续维护，避免重复新增"); return;
+  }
+  if (!String(draft.ruleCode || "").trim() || !String(draft.ruleName || "").trim()) {
+    ElMessage.warning("引用名称和编码不能为空，请检查高级设置"); return;
+  }
+  if (assetMode.value === "existing" && !draft.amountFormulaCode) {
+    ElMessage.warning("请选择金额公式，或新建一个金额公式"); return;
+  }
+  if (assetMode.value === "new" && (!String(draft.formulaExpr || "").trim() || !String(draft.formulaName || "").trim())) {
+    ElMessage.warning("请填写金额公式名称和表达式"); return;
+  }
+  if (assetMode.value === "existing" && (String(currentFormula.value?.status ?? "0") !== "0"
+    || String(currentFormula.value?.returnType || "NUMBER").toUpperCase() !== "NUMBER")) {
+    ElMessage.warning("金额公式必须启用并返回数值，请在公式资产中调整"); return;
+  }
+  if (draft.conditions.some((condition: CostLiteRecord) => !condition.variableCode
+    || !operatorOptionsForVariable(variableMap.value[condition.variableCode]).some((operator) => operator.value === condition.operatorCode)
+    || (!["IS_NULL", "IS_NOT_NULL"].includes(condition.operatorCode) && String(condition.compareValue ?? "").trim() === ""))) {
+    ElMessage.warning("请补全适用条件的要素、操作和值"); return;
+  }
+  const rule = payload();
+  saving.value = true;
+  try {
+    // The selected rule is the only rule updated; changing tabs never creates
+    // a default rule or overwrites other formulas for this fee.
+    if (assetMode.value === "new") {
+      if (!supported.value) throw new Error("当前接口未提供公式维护能力，请更新前端适配器");
+      JSON.parse(testJson.value);
+      await props.api.testFormula!({ sceneId: props.sceneId, formulaExpr: draft.formulaExpr, inputJson: testJson.value, namespaceScope: "V,C,I,F,T" });
+      const formulaAsset = {
+        sceneId: props.sceneId, formulaCode: draft.formulaCode, formulaName: draft.formulaName,
+        formulaExpr: draft.formulaExpr, businessFormula: draft.businessFormula,
+        assetType: "FORMULA", workbenchMode: "EXPERT", workbenchPattern: "EXPRESSION",
+        namespaceScope: "V,C,I,F,T", returnType: "NUMBER", status: "0", sortNo: 10,
+        testCaseJson: testJson.value,
+      };
+      await props.api.createFormula!(formulaAsset);
+      formulaSource.value = formulaAsset;
+      rule.amountFormulaCode = draft.formulaCode;
+      // Keep the asset reference if rule saving fails, so retry cannot create
+      // another formula or lose a successfully created asset.
+      draft.amountFormulaCode = draft.formulaCode;
+      assetMode.value = "existing";
+      emit("assets");
+    }
+    const warnings = await props.api.previewRuleConflict(rule);
+    if (warnings.length) {
+      const proceed = await ElMessageBox.confirm(warnings.slice(0, 4).map((item) => item.message || item.summary).join("\n"), "检查适用范围", {
+        confirmButtonText: "确认保存", cancelButtonText: "继续编辑", type: "warning",
+      }).then(() => true).catch(() => false);
+      if (!proceed) return;
+    }
+    let savedRule: CostLiteRecord | undefined;
+    if (props.api.saveRulesBatch && props.fingerprint) {
+      const saved = await props.api.saveRulesBatch({ sceneId: props.sceneId, feeId: props.fee.feeId, rules: [rule], expectedFingerprint: props.fingerprint });
+      savedRule = saved.rules?.find((item) => item.ruleCode === rule.ruleCode);
+    } else if (rule.ruleId) await props.api.updateRule(rule);
+    else await props.api.createRule(rule);
+    if (savedRule?.ruleId) {
+      source.value = JSON.parse(JSON.stringify(savedRule));
+      draft.ruleId = savedRule.ruleId;
+    } else if (!rule.ruleId) savedCodeAwaitingIdentity.value = rule.ruleCode;
+    baseline.value = snapshot();
+    // The new rule's identity is obtained from the refreshed complete list.
+    selection.value = savedRule?.ruleId ? String(savedRule.ruleId) : rule.ruleId ? String(rule.ruleId) : `code:${rule.ruleCode}`;
+    ElMessage.success("金额公式已应用到当前费目");
+    emit("saved");
+  } catch (error) {
+    ElMessage.error((error as Error).message || "金额公式保存失败");
+  } finally { saving.value = false; }
+}
+
+async function test(): Promise<void> {
+  if (!props.api.testFormula) { ElMessage.warning("当前接口未提供公式试算"); return; }
+  const expression = assetMode.value === "new" ? draft.formulaExpr : formulaSource.value.formulaExpr;
+  if (!expression) { ElMessage.warning("请先选择或填写金额公式"); return; }
+  testing.value = true;
+  try {
+    const input = JSON.parse(testJson.value);
+    if (!input || Array.isArray(input) || typeof input !== "object") throw new Error("试算输入必须是 JSON 对象");
+    const formulaResult = await props.api.testFormula({
+      sceneId: props.sceneId, formulaExpr: expression, inputJson: testJson.value,
+      namespaceScope: formulaSource.value.namespaceScope || "V,C,I,F,T",
+    });
+    // Preview also evaluates applicability; an expression-only success must
+    // not imply that the current business sample matches the rule.
+    const rule = payload();
+    rule.amountFormulaCode = "";
+    rule.amountFormula = expression;
+    testResult.value = { formula: formulaResult, applicability: await props.api.previewRule({ rule, inputValues: input }) };
+    ElMessage.success("公式与适用条件试算完成");
+  } catch (error) {
+    testResult.value = {};
+    ElMessage.error((error as Error).message || "金额公式试算失败");
+  } finally { testing.value = false; }
+}
+
+watch(() => props.rules, () => {
+  if (hasUnsavedChanges.value) return;
+  const byCode = selection.value.startsWith("code:") ? formulaRules.value.find((rule) => `code:${rule.ruleCode}` === selection.value) : undefined;
+  const existing = formulaRules.value.find((rule) => String(rule.ruleId) === selection.value);
+  const target = byCode || existing || formulaRules.value[0];
+  if (target) loadSelection(String(target.ruleId));
+  else if (selection.value !== "new") { selection.value = ""; source.value = {}; }
+}, { immediate: true });
+watch(() => props.formulas, () => {
+  if (assetMode.value === "existing" && draft.amountFormulaCode) void loadFormula(draft.amountFormulaCode);
+});
+</script>
+
+<template>
+  <div class="fee-formula-editor" v-loading="saving">
+    <el-alert title="金额公式直接计算最终金额。例如：结算吨数 × 单价。每个公式可设置适用条件，系统自动维护对应的计费引用。" type="info" :closable="false" show-icon />
+    <el-alert v-if="blocked" class="formula-note" :title="blockedReason || '动态费率表存在未保存修改，请先保存或撤销费率表，再保存金额公式。'" type="warning" :closable="false" />
+    <div class="formula-toolbar">
+      <el-select :model-value="selection" placeholder="选择当前费目的金额公式" @update:model-value="selectRule" style="min-width: 240px">
+        <el-option v-for="rule in formulaRules" :key="rule.ruleId" :label="`${rule.ruleName || rule.ruleCode}${String(rule.status) === '1' ? '（停用）' : ''}`" :value="String(rule.ruleId)" />
+        <el-option v-if="selection === 'new'" label="新增金额公式（未保存）" value="new" />
+      </el-select>
+      <el-button type="primary" plain v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="addFormulaRule">新增金额公式</el-button>
+      <el-button link @click="emit('assets')">刷新公式</el-button>
+      <el-tag v-if="hasUnsavedChanges" type="warning">未保存</el-tag>
+    </div>
+    <el-empty v-if="!selection" description="当前费目尚未配置金额公式，点击“新增金额公式”开始。" :image-size="70" />
+    <template v-else-if="complexSource">
+      <el-alert title="此历史公式使用组合条件或其他高级配置，已完整保留，请通过高级兼容入口维护。" type="warning" :closable="false" />
+      <el-button class="formula-note" @click="emit('advanced', source)">打开高级兼容编辑器</el-button>
+    </template>
+    <template v-else>
+      <el-form label-position="top" class="formula-form">
+        <el-form-item label="金额公式来源">
+          <el-radio-group v-model="assetMode" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']">
+            <el-radio-button value="existing">选择已有公式</el-radio-button>
+            <el-radio-button value="new" :disabled="!supported">新建金额公式</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <template v-if="assetMode === 'existing'">
+          <el-form-item label="使用公式">
+            <el-select v-model="draft.amountFormulaCode" filterable placeholder="选择返回数值的金额公式" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @change="loadFormula">
+              <el-option v-for="formula in formulas" :key="formula.formulaCode" :label="formula.formulaName || formula.formulaCode" :value="formula.formulaCode" :disabled="String(formula.status ?? '0') !== '0' || String(formula.returnType || 'NUMBER').toUpperCase() !== 'NUMBER'" />
+            </el-select>
+          </el-form-item>
+          <div v-loading="loadingFormula" class="expression-preview">
+            <strong>{{ formulaSource.businessFormula || '公式表达式' }}</strong>
+            <code>{{ formulaSource.formulaExpr || '选择公式后展示表达式' }}</code>
+          </div>
+          <small class="formula-hint">已有公式作为共享资产使用，可在左侧“公式”中维护与查看版本。</small>
+        </template>
+        <template v-else>
+          <el-form-item label="公式名称"><el-input v-model="draft.formulaName" maxlength="128" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
+          <el-form-item label="业务说明"><el-input v-model="draft.businessFormula" placeholder="例如：结算吨数 × 每吨单价" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
+          <el-form-item label="金额表达式">
+            <JsonEditor v-model="draft.formulaExpr" lang="javascript" :rows="4" placeholder="例如：V.quantity * 3" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" />
+          </el-form-item>
+          <div class="variable-insert"><span>点选输入要素：</span><el-button v-for="variable in variables" :key="variable.variableCode" size="small" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" @click="insertVariable(variable)">{{ variable.variableName || variable.variableCode }}</el-button></div>
+        </template>
+      </el-form>
+      <div class="formula-section-title"><strong>适用范围</strong><small>未设置条件时适用全部；同列多选任一满足，不同条件同时满足。</small><el-button link type="primary" :disabled="!variables.length" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="newCondition">添加条件</el-button></div>
+      <el-table v-if="draft.conditions.length" :data="draft.conditions" border size="small">
+        <el-table-column label="要素" min-width="150"><template #default="{ row }"><el-select v-model="row.variableCode" filterable v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @change="changeVariable(row)"><el-option v-for="variable in variables" :key="variable.variableCode" :label="variable.variableName || variable.variableCode" :value="variable.variableCode" /></el-select></template></el-table-column>
+        <el-table-column label="条件" width="125"><template #default="{ row }"><el-select v-model="row.operatorCode" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']"><el-option v-for="operator in operatorOptionsForVariable(variableMap[row.variableCode] || {})" :key="operator.value" :label="operator.label" :value="operator.value" /></el-select></template></el-table-column>
+        <el-table-column label="值" min-width="210"><template #default="{ row }"><ConditionValueEditor v-model="row.compareValue" :variable-meta="variableMap[row.variableCode] || {}" :dict-options-map="dictionaries" :options="optionMap[row.variableCode] || []" :options-loading="Boolean(optionLoading[row.variableCode])" :operator-code="row.operatorCode" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @search-options="emit('options', variableMap[row.variableCode] || {}, $event)" /></template></el-table-column>
+        <el-table-column label="操作" width="65"><template #default="{ $index }"><el-button link type="danger" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="draft.conditions.splice($index, 1)">删除</el-button></template></el-table-column>
+      </el-table>
+      <div v-else class="formula-hint">适用当前费目的全部业务数据。</div>
+      <el-collapse v-model="advancedOpen" class="formula-advanced">
+        <el-collapse-item title="高级设置：编码、执行优先级和启停" name="advanced">
+          <div class="formula-technical-grid">
+            <label>引用名称<el-input v-model="draft.ruleName" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></label>
+            <label>引用编码<el-input v-model="draft.ruleCode" maxlength="64" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></label>
+            <label>优先级（高值先执行）<el-input-number v-model="draft.priority" :min="0" :max="999999" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></label>
+            <label>同级顺序（小值先执行）<el-input-number v-model="draft.sortNo" :min="0" :max="999999" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></label>
+            <label>状态<el-select v-model="draft.status" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']"><el-option label="启用" value="0" /><el-option label="停用" value="1" /></el-select></label>
+            <label v-if="assetMode === 'new'">公式资产编码<el-input v-model="draft.formulaCode" maxlength="64" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></label>
+          </div>
+          <small class="formula-hint">多个费率和公式同时存在时，共同按优先级与顺序参与匹配。切换计价页签不会改变计费方式。</small>
+        </el-collapse-item>
+      </el-collapse>
+      <div class="formula-section-title"><strong>样本试算</strong><el-button link @click="testJson = seedSample(draft.conditions)">填入要素样本</el-button></div>
+      <JsonEditor v-model="testJson" :rows="4" placeholder="按要素编码填写样本 JSON" />
+      <JsonEditor v-if="Object.keys(testResult).length" :model-value="testResult" title="试算结果" readonly :toolbar="false" :rows="6" />
+      <div class="formula-footer">
+        <el-button :loading="testing" :disabled="loadingFormula" @click="test">试算公式与条件</el-button>
+        <el-button :disabled="!hasUnsavedChanges" @click="loadSelection(selection)">撤销修改</el-button>
+        <el-button type="primary" :loading="saving" :disabled="blocked || loadingFormula" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="save">保存并应用到费目</el-button>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.fee-formula-editor { padding: 0 12px 14px; }
+.formula-toolbar, .formula-section-title, .formula-footer, .variable-insert { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.formula-form { margin-top: 18px; }
+.formula-section-title { justify-content: space-between; }
+.formula-section-title small, .formula-hint { color: #667085; font-size: 12px; line-height: 1.7; }
+.formula-hint { display: block; }
+.formula-section-title small { flex: 1; }
+.expression-preview { background: #f5f7fa; padding: 12px; border-radius: 5px; margin-bottom: 6px; }
+.expression-preview strong { font-size: 13px; display: block; margin-bottom: 8px; }
+.expression-preview code { white-space: pre-wrap; word-break: break-all; }
+.formula-advanced { margin: 16px 0; }
+.formula-technical-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.formula-technical-grid label { display: grid; gap: 6px; color: #667085; font-size: 12px; }
+.formula-note { margin-top: 12px; }
+.formula-result { max-height: 260px; overflow: auto; background: #f5f7fa; padding: 12px; font-size: 12px; white-space: pre-wrap; }
+.formula-footer { justify-content: flex-end; }
+</style>

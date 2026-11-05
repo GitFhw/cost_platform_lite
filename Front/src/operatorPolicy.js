@@ -66,6 +66,8 @@ const OPERATOR_LABELS = Object.freeze({
   LE: "小于等于",
   IN: "属于任一",
   NOT_IN: "不属于任一",
+  CONTAINS_ANY: "包含任一项目",
+  CONTAINS_ALL: "包含全部项目",
   BETWEEN: "介于",
   EXPR: "表达式",
   IS_NULL: "为空",
@@ -82,17 +84,18 @@ const MATRIX_OPERATORS = Object.freeze({
   // still the platform's stable comma-delimited code list, while the advanced
   // editor keeps NOT_IN and null checks for cases that are not safe to express
   // as a row dimension.
-  option: ["EQ", "IN"],
+  option: ["EQ", "IN", "CONTAINS_ANY", "CONTAINS_ALL"],
   boolean: ["EQ"],
-  number: ["EQ", "GT", "GE", "LT", "LE"],
+  number: ["EQ", "GT", "GE", "LT", "LE", "BETWEEN"],
+  date: ["EQ", "GT", "GE", "LT", "LE", "BETWEEN"],
   text: ["EQ"],
 });
 
 const ADVANCED_OPERATORS = Object.freeze({
-  option: ["EQ", "NE", "IN", "NOT_IN", "IS_NULL", "IS_NOT_NULL"],
+  option: ["EQ", "NE", "IN", "NOT_IN", "CONTAINS_ANY", "CONTAINS_ALL", "IS_NULL", "IS_NOT_NULL"],
   boolean: ["EQ", "NE", "IS_NULL", "IS_NOT_NULL"],
   number: ["EQ", "NE", "GT", "GE", "LT", "LE", "BETWEEN", "IN", "NOT_IN", "IS_NULL", "IS_NOT_NULL"],
-  text: ["EQ", "NE", "IN", "NOT_IN", "IS_NULL", "IS_NOT_NULL"],
+  text: ["EQ", "NE", "IN", "NOT_IN", "CONTAINS_ANY", "CONTAINS_ALL", "IS_NULL", "IS_NOT_NULL"],
   date: ["EQ", "NE", "GT", "GE", "LT", "LE", "BETWEEN", "IS_NULL", "IS_NOT_NULL"],
   master: ["EQ", "NE", "IN", "NOT_IN", "IS_NULL", "IS_NOT_NULL"],
   json: ["IS_NULL", "IS_NOT_NULL", "EXPR"],
@@ -108,7 +111,13 @@ export function normalizedVariableDataType(variable = {}) {
 }
 
 export function normalizedOptionSourceType(variable = {}) {
-  return normalized(variable?.optionSourceType || variable?.optionSource || "NONE");
+  const source = normalized(variable?.optionSourceType || variable?.optionSource);
+  if (source && !["NONE", "DICT"].includes(source)) return source;
+  // Older platform dictionaries store NONE in optionSourceType. A fee
+  // relation's sourceType describes its binding, so also inspect variableSourceType.
+  if (variable?.dictType || source === "DICT"
+    || [variable?.sourceType, variable?.variableSourceType].some(value => normalized(value) === "DICT")) return "PLATFORM_DICT";
+  return source || "NONE";
 }
 
 export function variableKind(variable = {}) {
@@ -118,9 +127,14 @@ export function variableKind(variable = {}) {
   const dataType = normalizedVariableDataType(variable);
   const optionSourceType = normalizedOptionSourceType(variable);
 
-  if (FORMULA_TYPES.has(relationType)
+  const formulaDerived = FORMULA_TYPES.has(relationType)
     || FORMULA_TYPES.has(sourceType)
-    || FORMULA_TYPES.has(variableType)) return "formula";
+    || FORMULA_TYPES.has(variableType);
+  // A derived variable is still a typed runtime value. Keep the formula
+  // fallback only when metadata provides no known concrete value type.
+  if (formulaDerived && !DATE_DATA_TYPES.has(dataType)
+    && !NUMERIC_DATA_TYPES.has(dataType) && !BOOLEAN_TYPES.has(dataType)
+    && !TEXT_TYPES.has(dataType) && dataType !== "JSON") return "formula";
   if (optionSourceType === "BUSINESS_MASTER"
     || sourceType === "BUSINESS_MASTER"
     || sourceType === "MASTER") return "master";
@@ -129,6 +143,7 @@ export function variableKind(variable = {}) {
   if (DATE_DATA_TYPES.has(dataType)) return "date";
   if (OPTION_SOURCE_TYPES.has(optionSourceType)
     || variable?.dictType
+    || sourceType === "DICT"
     || ["DICT", "DICTIONARY", "ENUM"].includes(variableType)) return "option";
   if (NUMERIC_DATA_TYPES.has(dataType)) return "number";
   if (BOOLEAN_TYPES.has(dataType)) return "boolean";
@@ -150,12 +165,21 @@ export function operatorOptionsForVariable(variable, mode = "advanced") {
     value: code,
     label: OPERATOR_LABELS[code] || code,
     requiresValue: OPERATOR_VALUE_FLAGS[code] !== false,
-    multiple: ["IN", "NOT_IN"].includes(code),
+    multiple: ["IN", "NOT_IN", "CONTAINS_ANY", "CONTAINS_ALL"].includes(code),
   }));
 }
 
 export function matrixTypeForVariable(variable) {
   const kind = variableKind(variable);
+  if (kind === "date") {
+    const type = normalizedVariableDataType(variable);
+    // Structured values and zoned instants need their original editor: a
+    // scalar date picker would silently change their value or timezone.
+    if (type.endsWith("_RANGE") || ["ZONEDDATETIME", "INSTANT"].includes(type)) return "";
+    if (TIME_DATA_TYPES.has(type)) return "time";
+    if (DATETIME_DATA_TYPES.has(type)) return "datetime";
+    return "date";
+  }
   return ["option", "number", "boolean", "text"].includes(kind) ? kind : "";
 }
 

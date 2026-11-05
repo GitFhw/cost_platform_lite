@@ -3,6 +3,7 @@ import {
   computed,
   inject,
   onMounted,
+  onBeforeUnmount,
   reactive,
   ref,
   watch,
@@ -40,14 +41,20 @@ import {
   type CostLitePage,
 } from "./costLiteApi";
 import ConditionValueEditor from "./ConditionValueEditor.vue";
+import JsonEditor from "./JsonEditor.vue";
+import JsonDiffViewer from "./JsonDiffViewer.vue";
 import RateMatrixEditor from "./RateMatrixEditor.vue";
-import { NUMERIC_DATA_TYPES, operatorOptionsForVariable } from "./operatorPolicy.js";
+import FeePricingFormula from "./FeePricingFormula.vue";
+import { useWorkbenchLayout } from "./useWorkbenchLayout";
+import { NUMERIC_DATA_TYPES, normalizedOptionSourceType, operatorOptionsForVariable } from "./operatorPolicy.js";
 import {
-  MATRIX_OPTION_LIMIT,
+  compareMatrixExecutionOrder,
   createEmptyMatrixRow,
   isMatrixCompatibleRule,
   isStrictFiniteDecimal,
+  matrixConditionSummary as formatMatrixConditionSummary,
   matrixColumnsFromVariables,
+  matrixVariableExclusionReason,
   matrixRowToRulePayload,
   ruleToMatrixRow,
   validateMatrixRows,
@@ -94,6 +101,7 @@ const props = withDefaults(
 );
 
 const injectedApi = inject(COST_LITE_API_KEY, undefined);
+const { workspaceRef, layoutMode, layoutStyle, isResizing, separatorProps, resetLayout } = useWorkbenchLayout();
 const resolvedApi = computed(() => props.api || injectedApi);
 const rollbackSupported = computed(() => Boolean(resolvedApi.value?.rollbackVersion));
 
@@ -159,13 +167,30 @@ const bottomTab = ref<"simulation" | "logs">("simulation");
 const detailVisible = ref(false);
 const detailTitle = ref("详情");
 const detailJson = ref<unknown>({});
+const comparisonVisible = ref(false);
+const comparisonTitle = ref("JSON 比对");
+const comparisonSections = ref<Array<{ title: string; left: unknown; right: unknown }>>([]);
+const comparisonLeftTitle = ref("基准版本");
+const comparisonRightTitle = ref("目标版本");
+const comparisonActive = ref("0");
+const selectedLogRows = ref<CostLiteRecord[]>([]);
 const precheckResult = ref<CostLiteRecord>({});
-const trialFeeId = ref<number | string>();
+const trialFeeIds = ref<Array<number | string>>([]);
 const simulationMode = ref<"single" | "batch">("single");
 const integrationDialogVisible = ref(false);
 const integrationExampleTab = ref<"request" | "endpoint">("request");
 const integrationExampleScope = ref<"scene" | "fee">("scene");
 const integrationExampleMode = ref<"sync" | "batch">("sync");
+const pricingMode = ref<"matrix" | "formula">("matrix");
+const matrixDialogVisible = ref(false);
+const feeFormulaEditor = ref<InstanceType<typeof FeePricingFormula>>();
+const ruleFingerprint = ref("");
+const matrixBaseline = ref("[]");
+const matrixDeletedRuleIds = ref<Array<number | string>>([]);
+const matrixDirty = computed(() => matrixDeletedRuleIds.value.length > 0
+  || JSON.stringify(matrixRows.value) !== matrixBaseline.value);
+const pricingDirty = computed(() => matrixDirty.value || Boolean(feeFormulaEditor.value?.hasUnsavedChanges));
+const pricingBusy = computed(() => matrixSaving.value || Boolean(feeFormulaEditor.value?.busy));
 
 const selectedScene = computed(() =>
   scenes.value.find((item) => String(item.sceneId) === String(selectedSceneId.value)),
@@ -199,6 +224,10 @@ const feeVariableOptions = computed<CostLiteRecord[]>(() => {
         variableId: relation.variableId ?? meta.variableId,
         variableCode,
         variableName: relation.variableName || meta.variableName || variableCode,
+        dictType: meta.dictType || relation.dictType,
+        optionSourceType: normalizedOptionSourceType(meta) !== "NONE"
+          ? normalizedOptionSourceType(meta) : normalizedOptionSourceType(relation),
+        optionSourceCode: meta.optionSourceCode || relation.optionSourceCode,
         variableSourceType: relation.variableSourceType || meta.sourceType,
         variableStatus: relation.variableStatus ?? meta.status,
         sourceType: relation.sourceType || "MANUAL_REQUIRED",
@@ -212,6 +241,7 @@ const feeQuantityVariableOptions = computed<CostLiteRecord[]>(() => {
   if (tierBasis.length) return tierBasis;
   return feeVariableOptions.value.filter((item) => isNumericVariable(item));
 });
+const orderedMatrixRows = computed(() => matrixRows.value.slice().sort(compareMatrixExecutionOrder));
 const activeVersionId = computed(() => selectedScene.value?.activeVersionId);
 const activeVersion = computed(() =>
   versions.value.find((item) => String(item.versionId) === String(activeVersionId.value)),
@@ -342,7 +372,7 @@ function variableDataTypeText(dataType: unknown): string {
  * 误导成自由文本。
  */
 function variableTypeText(variable: CostLiteRecord): string {
-  const optionSourceType = String(variable?.optionSourceType || "").toUpperCase();
+  const optionSourceType = normalizedOptionSourceType(variable);
   const type = ["PLATFORM_DICT", "BUSINESS_DICT"].includes(optionSourceType)
     ? "DICT"
     : variable?.variableType || variable?.dataType;
@@ -350,7 +380,7 @@ function variableTypeText(variable: CostLiteRecord): string {
 }
 
 function variableOptionSourceText(variable: CostLiteRecord): string {
-  const optionSourceType = String(variable?.optionSourceType || "").toUpperCase();
+  const optionSourceType = normalizedOptionSourceType(variable);
   if (optionSourceType && optionSourceType !== "NONE") {
     return optionSourceText(optionSourceType, variable?.dictType);
   }
@@ -539,6 +569,7 @@ async function initialize(): Promise<void> {
 let sceneRequestId = 0;
 let contextRequestId = 0;
 let rulesRequestId = 0;
+let matrixRequestId = 0;
 
 async function loadScenes(
   preferredSceneId?: number | string,
@@ -553,7 +584,12 @@ async function loadScenes(
     const codeTarget = preferredSceneCode
       ? scenes.value.find((item) => String(item.sceneCode) === String(preferredSceneCode))?.sceneId
       : undefined;
-    const target = preferredSceneId ?? codeTarget ?? selectedSceneId.value;
+    const query = new URLSearchParams(window.location.search);
+    const querySceneId = query.get("sceneId");
+    const querySceneCode = query.get("sceneCode");
+    const queryCodeTarget = querySceneCode ? scenes.value.find((item) => String(item.sceneCode) === querySceneCode)?.sceneId : undefined;
+    const queryIdTarget = querySceneId ? scenes.value.find((item) => String(item.sceneId) === querySceneId)?.sceneId : undefined;
+    const target = preferredSceneId ?? codeTarget ?? queryIdTarget ?? queryCodeTarget ?? selectedSceneId.value;
     const exists = scenes.value.some((item) => String(item.sceneId) === String(target));
     const previousSceneId = selectedSceneId.value;
     selectedSceneId.value = exists ? target : scenes.value[0]?.sceneId;
@@ -572,6 +608,8 @@ async function loadScenes(
 }
 
 function clearSceneContext(): void {
+  matrixRequestId++;
+  rulesRequestId++;
   fees.value = [];
   variables.value = [];
   feeVariableContracts.value = [];
@@ -585,10 +623,15 @@ function clearSceneContext(): void {
   formulaVersions.value = [];
   formulaVersionFormula.value = {};
   selectedFeeId.value = undefined;
-  trialFeeId.value = undefined;
+  trialFeeIds.value = [];
   integrationExampleScope.value = "scene";
   feeGovernance.value = {};
   variableOptionPageMap.value = {};
+  matrixRows.value = [];
+  matrixSourceRules.value = [];
+  matrixDeletedRuleIds.value = [];
+  matrixBaseline.value = "[]";
+  ruleFingerprint.value = "";
 }
 
 async function loadSceneContext(
@@ -626,10 +669,14 @@ async function loadSceneContext(
       if (requestId !== contextRequestId || String(sceneId) !== String(selectedSceneId.value)) return;
       dictionaryOptions.value = { ...dictionaryOptions.value, ...dynamicDictionaries };
     }
-    const codeTarget = preferredFeeCode
-      ? fees.value.find((item) => String(item.feeCode) === String(preferredFeeCode))?.feeId
+    const query = new URLSearchParams(window.location.search);
+    const queryFeeCode = query.get("feeCode");
+    const queryFeeId = query.get("feeId");
+    const requestedFeeCode = preferredFeeCode || queryFeeCode;
+    const codeTarget = requestedFeeCode
+      ? fees.value.find((item) => String(item.feeCode) === String(requestedFeeCode))?.feeId
       : undefined;
-    const targetFeeId = preferredFeeId ?? codeTarget ?? selectedFeeId.value;
+    const targetFeeId = preferredFeeId ?? queryFeeId ?? codeTarget ?? selectedFeeId.value;
     const feeExists = fees.value.some((item) => String(item.feeId) === String(targetFeeId));
     const previousFeeId = selectedFeeId.value;
     selectedFeeId.value = feeExists ? targetFeeId : fees.value[0]?.feeId;
@@ -652,24 +699,35 @@ async function loadRules(): Promise<boolean> {
   if (!selectedSceneId.value || !selectedFeeId.value) {
     rules.value = [];
     feeGovernance.value = {};
+    matrixSourceRules.value = [];
+    matrixRows.value = [];
+    matrixDeletedRuleIds.value = [];
+    matrixBaseline.value = "[]";
+    ruleFingerprint.value = "";
     return true;
   }
+  const sceneId = selectedSceneId.value;
+  const feeId = selectedFeeId.value;
   const requestId = ++rulesRequestId;
   loading.rules = true;
   try {
-    const feeVariableRequest = api().listFeeVariables?.(selectedFeeId.value)
+    const feeVariableRequest = api().listFeeVariables?.(feeId)
       || Promise.resolve<CostLiteRecord[]>([]);
-    const [ruleRows, governance, contracts] = await Promise.all([
-      loadAllPages((params) => api().listRules(selectedSceneId.value!, selectedFeeId.value!, params)),
-      api().getFeeGovernance(selectedFeeId.value),
+    const [batch, governance, contracts] = await Promise.all([
+      api().getRulesBatch
+        ? api().getRulesBatch!(sceneId, feeId)
+        : loadAllPages((params) => api().listRules(sceneId, feeId, params)).then((rows) => ({ rules: rows, fingerprint: "" })),
+      api().getFeeGovernance(feeId),
       feeVariableRequest,
     ]);
-    if (requestId !== rulesRequestId) return false;
-    rules.value = ruleRows;
+    if (requestId !== rulesRequestId || String(feeId) !== String(selectedFeeId.value) || String(sceneId) !== String(selectedSceneId.value)) return false;
+    rules.value = batch.rules || [];
+    ruleFingerprint.value = batch.fingerprint || "";
     feeGovernance.value = governance;
     feeVariableContracts.value = Array.isArray(contracts) && contracts.length
       ? contracts
       : (Array.isArray(governance?.variableContracts) ? governance.variableContracts : []);
+    await openRateMatrix();
     return true;
   } catch (error) {
     if (requestId === rulesRequestId) {
@@ -681,14 +739,39 @@ async function loadRules(): Promise<boolean> {
   }
 }
 
-function selectScene(scene: CostLiteRecord): void {
+async function mayDiscardPricing(): Promise<boolean> {
+  if (pricingBusy.value) {
+    ElMessage.info("当前计价配置正在保存或试算，请完成后再操作");
+    return false;
+  }
+  if (!pricingDirty.value) return true;
+  const confirmed = await confirmAction("当前费目有未保存的计价修改，是否放弃这些修改？", "未保存的计价修改", {
+    confirmButtonText: "放弃修改", cancelButtonText: "继续编辑",
+  });
+  if (confirmed) {
+    matrixRows.value = JSON.parse(matrixBaseline.value);
+    matrixDeletedRuleIds.value = [];
+    feeFormulaEditor.value?.discardChanges();
+  }
+  return confirmed;
+}
+
+async function selectScene(scene: CostLiteRecord): Promise<void> {
+  if (String(scene.sceneId) === String(selectedSceneId.value) || !(await mayDiscardPricing())) return;
   selectedSceneId.value = scene.sceneId;
   clearSceneContext();
 }
 
-function selectFee(fee: CostLiteRecord): void {
+async function selectFee(fee: CostLiteRecord): Promise<void> {
+  if (String(fee.feeId) === String(selectedFeeId.value) || !(await mayDiscardPricing())) return;
+  matrixRequestId++;
+  matrixRows.value = [];
+  matrixSourceRules.value = [];
+  matrixDeletedRuleIds.value = [];
+  matrixBaseline.value = "[]";
+  ruleFingerprint.value = "";
   selectedFeeId.value = fee.feeId;
-  trialFeeId.value = fee.feeId;
+  trialFeeIds.value = [fee.feeId];
   integrationExampleScope.value = "fee";
 }
 
@@ -716,6 +799,7 @@ function resetObject(target: CostLiteRecord, value: CostLiteRecord): void {
 }
 
 async function openSceneDialog(scene?: CostLiteRecord): Promise<void> {
+  if (!(await mayDiscardPricing())) return;
   resetObject(sceneForm, {
     sceneId: scene?.sceneId,
     sceneCode: scene?.sceneCode || "",
@@ -760,6 +844,7 @@ async function saveScene(): Promise<void> {
 }
 
 async function deleteScene(scene: CostLiteRecord): Promise<void> {
+  if (!(await mayDiscardPricing())) return;
   const confirmed = await confirmGovernedDelete(
     `场景“${scene.sceneName || scene.sceneCode}”`,
     api().getSceneGovernance
@@ -832,6 +917,7 @@ function isNumericVariable(variable: CostLiteRecord): boolean {
 }
 
 async function openFeeDialog(fee?: CostLiteRecord): Promise<void> {
+  if (!(await mayDiscardPricing())) return;
   if (!selectedSceneId.value) return;
   resetObject(feeForm, {
     feeId: fee?.feeId,
@@ -879,6 +965,7 @@ async function saveFee(): Promise<void> {
 }
 
 async function deleteFee(fee: CostLiteRecord): Promise<void> {
+  if (!(await mayDiscardPricing())) return;
   const confirmed = await confirmGovernedDelete(
     `费目“${fee.feeName || fee.feeCode}”`,
     () => api().getFeeGovernance(fee.feeId),
@@ -964,6 +1051,7 @@ function moveFeeVariable(index: number, offset: number): void {
 }
 
 async function openFeeVariableDialog(fee: CostLiteRecord = selectedFee.value || {}): Promise<void> {
+  if (!(await mayDiscardPricing())) return;
   if (!fee.feeId || !selectedSceneId.value) return;
   if (!api().listFeeVariables || !api().replaceFeeVariables) {
     ElMessage.error("当前 CostLiteApi 未提供费目要素配置接口，请更新前端适配器");
@@ -1061,6 +1149,7 @@ const variableRules: FormRules = {
 };
 
 async function openVariableDialog(variable?: CostLiteRecord): Promise<void> {
+  if (!(await mayDiscardPricing())) return;
   if (!selectedSceneId.value) return;
   const optionSourceType = String(
     variable?.optionSourceType || (variable?.dictType ? "PLATFORM_DICT" : "NONE"),
@@ -1161,6 +1250,7 @@ async function saveVariable(): Promise<void> {
 }
 
 async function deleteVariable(variable: CostLiteRecord): Promise<void> {
+  if (!(await mayDiscardPricing())) return;
   const confirmed = await confirmGovernedDelete(
     `要素“${variable.variableName || variable.variableCode}”`,
     api().getVariableGovernance
@@ -1235,7 +1325,6 @@ const ruleDialogVisible = ref(false);
 const ruleFormRef = ref<FormInstance>();
 const ruleForm = reactive<CostLiteRecord>({});
 const rulePreviewInputJson = ref("{}");
-const matrixDialogVisible = ref(false);
 const matrixRows = ref<CostLiteRecord[]>([]);
 const matrixSourceRules = ref<CostLiteRecord[]>([]);
 const matrixSaving = ref(false);
@@ -1244,10 +1333,8 @@ const matrixOptionState = computed<Record<string, CostLiteRecord>>(() => {
   feeVariableOptions.value.forEach((variable) => {
     const code = String(variable.variableCode || "").trim();
     if (!code) return;
-    const source = String(variable.optionSourceType || variable.sourceType || "").toUpperCase();
-    const isLegacyPlatformDict = source === "DICT"
-      || (!source && String(variable.variableType || "").toUpperCase() === "DICT");
-    if (source === "PLATFORM_DICT" || isLegacyPlatformDict) {
+    const source = normalizedOptionSourceType(variable);
+    if (source === "PLATFORM_DICT") {
       const rawOptions = dictionaryOptions.value[String(variable.dictType || "")];
       const options = Array.isArray(rawOptions) ? rawOptions : [];
       state[code] = {
@@ -1282,6 +1369,10 @@ const matrixAdvancedRules = computed(() => matrixSourceRules.value.filter(
 const matrixExcludedVariableCount = computed(() => Math.max(0,
   feeVariableOptions.value.length - matrixColumns.value.length,
 ));
+const matrixExcludedVariableSummary = computed(() => feeVariableOptions.value.map((variable) => {
+  const reason = matrixVariableExclusionReason(variable, matrixOptionState.value);
+  return reason ? `${variable.variableName || variable.variableCode}：${reason}` : "";
+}).filter(Boolean).join("；"));
 const ruleRules: FormRules = {
   ruleCode: [{ required: true, message: "请输入规则编码", trigger: "blur" }],
   ruleName: [{ required: true, message: "请输入规则名称", trigger: "blur" }],
@@ -1348,6 +1439,7 @@ function newTier(index: number): CostLiteRecord {
 
 async function openRuleDialog(rule?: CostLiteRecord): Promise<void> {
   if (!selectedSceneId.value || !selectedFeeId.value) return;
+  if (!(await mayDiscardPricing())) return;
   loading.detail = true;
   try {
     const detail = rule?.ruleId ? await api().getRule(rule.ruleId) : {};
@@ -1469,12 +1561,7 @@ function variableName(code: unknown): string {
 async function loadVariableOptions(meta: CostLiteRecord | undefined, keyword = "", force = false): Promise<void> {
   if (!meta?.variableId) return;
   const variableCode = String(meta.variableCode || "");
-  const optionSourceType = String(
-    meta.optionSourceType
-      || meta.optionSource
-      || meta.sourceType
-      || (String(meta.variableType || "").toUpperCase() === "DICT" ? "PLATFORM_DICT" : ""),
-  ).toUpperCase();
+  const optionSourceType = normalizedOptionSourceType(meta);
   if (!optionSourceType || optionSourceType === "NONE") return;
   if (optionSourceType === "PLATFORM_DICT") {
     const dictType = String(meta.dictType || "").trim();
@@ -1866,8 +1953,9 @@ function validateRuleEditor(payload: CostLiteRecord): boolean {
   return true;
 }
 
-async function loadMatrixRuleSources(): Promise<CostLiteRecord[]> {
-  const sourceRows = await Promise.all(rules.value.map(async (rule) => {
+async function loadMatrixRuleSources(sourceRules = rules.value): Promise<CostLiteRecord[]> {
+  const sourceRows = await Promise.all(sourceRules.map(async (rule) => {
+    if (ruleFingerprint.value) return rule;
     if (!rule.ruleId) return rule;
     try {
       const detail = await api().getRule(rule.ruleId);
@@ -1887,70 +1975,137 @@ async function loadMatrixRuleSources(): Promise<CostLiteRecord[]> {
   }));
 }
 
-async function rebuildMatrixRows(): Promise<void> {
-  const sourceRows = await loadMatrixRuleSources();
-  matrixSourceRules.value = sourceRows;
-  matrixRows.value = sourceRows
-    .map((rule) => ruleToMatrixRow(rule, matrixColumns.value))
-    .filter((row): row is CostLiteRecord => Boolean(row));
-}
-
 async function openRateMatrix(): Promise<void> {
   if (!selectedSceneId.value || !selectedFeeId.value) return;
+  const requestId = ++matrixRequestId;
+  const feeId = selectedFeeId.value;
+  const sourceRules = rules.value;
   loading.matrix = true;
   try {
     // Load the complete first page for every business dictionary before the
     // columns are calculated. A total greater than the returned rows keeps
     // the dimension in the advanced editor instead of offering unsafe input.
     await Promise.all(feeVariableOptions.value.map(async (variable) => {
-      const source = String(variable.optionSourceType || variable.sourceType || "").toUpperCase();
-      const isLegacyPlatformDict = source === "DICT"
-        || (!source && String(variable.variableType || "").toUpperCase() === "DICT");
-      if (source === "PLATFORM_DICT" || source === "BUSINESS_DICT" || isLegacyPlatformDict) {
+      const source = normalizedOptionSourceType(variable);
+      if (source === "PLATFORM_DICT" || source === "BUSINESS_DICT") {
         await loadVariableOptions(variable, "", true);
       }
     }));
-    await rebuildMatrixRows();
-    matrixDialogVisible.value = true;
-    if (!matrixColumns.value.length && !matrixRows.value.length) {
-      ElMessage.info(`当前费目没有满足矩阵安全边界的要素；超过 ${MATRIX_OPTION_LIMIT} 项的字典、日期时间和复杂规则请使用高级规则。`);
-    }
+    const sourceRows = await loadMatrixRuleSources(sourceRules);
+    if (requestId !== matrixRequestId || String(feeId) !== String(selectedFeeId.value)) return;
+    matrixSourceRules.value = sourceRows;
+    matrixRows.value = sourceRows.map((rule) => ruleToMatrixRow(rule, matrixColumns.value))
+      .filter((row): row is CostLiteRecord => Boolean(row));
+    matrixDeletedRuleIds.value = [];
+    matrixBaseline.value = JSON.stringify(matrixRows.value);
   } catch (error) {
     ElMessage.error(errorMessage(error, "动态费率矩阵加载失败"));
   } finally {
-    loading.matrix = false;
+    if (requestId === matrixRequestId) loading.matrix = false;
   }
 }
 
-function addMatrixRow(): void {
-  if (!matrixColumns.value.length) {
-    ElMessage.warning("当前没有可用于矩阵的低基数要素，请使用高级规则编辑器。");
-    return;
+function matrixConditionSummary(row: CostLiteRecord): string {
+  const content = formatMatrixConditionSummary(row, matrixColumns.value);
+  const codes = row.pricingConfig?.prerequisiteFeeCodes || [];
+  if (!codes.length) return content;
+  const names = codes.map((code: string) => fees.value.find(fee => fee.feeCode === code)?.feeName || code);
+  return `${content}；前置费目：${names.join(row.pricingConfig?.prerequisiteMode === 'ALL' ? ' 且 ' : ' 或 ')} 已命中`;
+}
+
+function matrixPriceSummary(row: CostLiteRecord): string {
+  const unit = dictOptions("cost_unit_code").find((item) => String(item.value) === String(selectedFee.value?.unitCode))?.label || "元";
+  if (row.ruleType === "FIXED_AMOUNT") {
+    return `${row.amountValue ?? "待填写"} 元 / 次`;
   }
+  const quantity = feeQuantityVariableOptions.value.find((item) => String(item.variableCode) === String(row.quantityVariableCode));
+  return `${row.rateValue ?? "待填写"} 元 / ${unit} × ${quantity?.variableName || "计量要素"}`;
+}
+
+function showRateMatrix(): void {
+  if (!selectedFeeId.value || loading.rules || loading.matrix) return;
+  matrixDialogVisible.value = true;
+}
+
+async function requestCloseMatrixDialog(done?: () => void): Promise<void> {
+  if (matrixSaving.value) return;
+  if (matrixDirty.value) {
+    const confirmed = await confirmAction("当前动态矩阵有未保存修改，关闭后将放弃这些修改。", "未保存的费率修改", {
+      confirmButtonText: "放弃修改", cancelButtonText: "继续编辑",
+    });
+    if (!confirmed) return;
+    matrixRows.value = JSON.parse(matrixBaseline.value);
+    matrixDeletedRuleIds.value = [];
+  }
+  if (done) done();
+  else matrixDialogVisible.value = false;
+}
+
+function addMatrixRow(): void {
+  if (pricingBusy.value) return;
   const quantity = feeQuantityVariableOptions.value[0]?.variableCode || "";
   matrixRows.value.push(createEmptyMatrixRow(matrixColumns.value, {
     sceneId: selectedSceneId.value,
     feeId: selectedFeeId.value,
-    ruleType: "FIXED_RATE",
+    ruleCode: generatedPricingCode("RATE"),
+    ruleName: `${selectedFee.value?.feeName || "费目"}费率${matrixRows.value.length + 1}`,
+    ruleType: quantity ? "FIXED_RATE" : "FIXED_AMOUNT",
     quantityVariableCode: quantity,
     pricingMode: "TYPED",
     status: "0",
+    sortNo: nextMatrixSortNo(100),
   }));
 }
 
+function generatedPricingCode(prefix: string): string {
+  return `${prefix}_${selectedFeeId.value}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`.slice(0, 64);
+}
+
+function nextMatrixSortNo(priority: number): number {
+  return Math.max(0, ...matrixRows.value.filter((row) => Number(row.priority ?? 100) === priority).map((row) => Number(row.sortNo || 0))) + 10;
+}
+
+function moveMatrixRow(row: CostLiteRecord, direction: number): void {
+  if (pricingBusy.value) return;
+  const ordered = [...matrixRows.value].sort((left, right) => Number(right.priority || 0) - Number(left.priority || 0)
+    || Number(left.sortNo || 0) - Number(right.sortNo || 0)
+    || Number(left.ruleId || Number.MAX_SAFE_INTEGER) - Number(right.ruleId || Number.MAX_SAFE_INTEGER));
+  const index = ordered.indexOf(row);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= ordered.length) return;
+  // Moving a fee-table row changes only the matrix rules. Legacy and formula
+  // rules keep their original execution settings and are shown below.
+  const positions = ordered.map((item) => ({ priority: Number(item.priority ?? 100), sortNo: Number(item.sortNo ?? 10) }));
+  if (positions[index].priority === positions[target].priority && positions[index].sortNo === positions[target].sortNo) {
+    ElMessage.info("这两行的优先级和顺序相同，请在规则明细中设置不同顺序后调整");
+    return;
+  }
+  const firstPosition = positions[index];
+  const secondPosition = positions[target];
+  const crossedFormula = matrixSourceRules.value.some((item) => item.ruleType === "FORMULA"
+    && compareMatrixExecutionOrder(item, row) * direction > 0
+    && compareMatrixExecutionOrder(item, ordered[target]) * direction < 0);
+  if (crossedFormula) {
+    ElMessage.info("该调整会越过同费目的金额公式，请先在规则明细中明确调整优先级");
+    return;
+  }
+  [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
+  ordered[index].priority = secondPosition.priority;
+  ordered[index].sortNo = secondPosition.sortNo;
+  ordered[target].priority = firstPosition.priority;
+  ordered[target].sortNo = firstPosition.sortNo;
+  matrixRows.value = ordered;
+}
+
 function copyMatrixRow(row: CostLiteRecord): void {
-  const suffix = "-COPY";
-  const originalCode = String(row.ruleCode || "RULE");
-  const existingCodes = new Set(matrixRows.value.map((item) => String(item.ruleCode || "")));
-  let copiedCode = `${originalCode}${suffix}`;
-  let index = 2;
-  while (existingCodes.has(copiedCode)) copiedCode = `${originalCode}${suffix}${index++}`;
+  if (pricingBusy.value) return;
   matrixRows.value.push(createEmptyMatrixRow(matrixColumns.value, {
     ...row,
     ruleId: undefined,
     sourceRule: undefined,
-    ruleCode: copiedCode,
-    ruleName: `${row.ruleName || originalCode}（复制）`,
+    ruleCode: generatedPricingCode("RATE"),
+    ruleName: `${row.ruleName || "费率"}（复制）`,
+    sortNo: nextMatrixSortNo(Number(row.priority ?? 100)),
   }));
 }
 
@@ -1981,23 +2136,14 @@ function validateMatrixPayload(payload: CostLiteRecord, rowIndex: number): boole
   return true;
 }
 
-async function refreshMatrixAfterFailure(): Promise<boolean> {
-  const rulesLoaded = await loadRules();
-  if (!rulesLoaded) return false;
-  if (matrixDialogVisible.value) {
-    try {
-      await rebuildMatrixRows();
-    } catch (error) {
-      ElMessage.warning(errorMessage(error, "矩阵视图刷新失败"));
-      return false;
-    }
-  }
-  return true;
-}
-
 async function saveRateMatrix(): Promise<void> {
-  if (!matrixRows.value.length) {
-    ElMessage.warning("请至少新增一条矩阵规则");
+  if (!selectedSceneId.value || !selectedFeeId.value) return;
+  if (!api().saveRulesBatch || !ruleFingerprint.value) {
+    ElMessage.error("当前服务未提供完整的矩阵批量保存能力，请更新轻量平台服务和前端适配器后重试。");
+    return;
+  }
+  if (!matrixRows.value.length && !matrixDeletedRuleIds.value.length) {
+    ElMessage.warning("请先添加费率行");
     return;
   }
   const matrixValidation = validateMatrixRows(matrixRows.value, matrixColumns.value);
@@ -2031,25 +2177,26 @@ async function saveRateMatrix(): Promise<void> {
       );
       if (!confirmed) return;
     }
-    // The API exposes row-level CRUD rather than a transaction. Stop at the
-    // first failed row and reload rules/governance/contracts so the grid never
-    // pretends that the batch was atomic.
-    for (const payload of payloads) {
-      if (payload.ruleId) await api().updateRule(payload);
-      else await api().createRule(payload);
-    }
+    await api().saveRulesBatch!({
+      sceneId: selectedSceneId.value,
+      feeId: selectedFeeId.value,
+      rules: payloads,
+      deleteRuleIds: matrixDeletedRuleIds.value,
+      expectedFingerprint: ruleFingerprint.value,
+    });
     ElMessage.success("动态费率矩阵已保存");
-    matrixDialogVisible.value = false;
     await loadRules();
   } catch (error) {
-    const refreshed = await refreshMatrixAfterFailure();
-    ElMessage.error(`${errorMessage(error, "动态费率矩阵保存失败")}；${refreshed ? "当前规则状态已刷新" : "当前规则状态刷新失败，请手动刷新"}`);
+    // The backend rolls back the complete transaction. Preserve the draft so
+    // business users can resolve an error without losing all table edits.
+    ElMessage.error(`${errorMessage(error, "动态费率矩阵保存失败")}；本次修改未保存，表格内容已保留。若提示配置已变化，请刷新后重新维护。`);
   } finally {
     matrixSaving.value = false;
   }
 }
 
 async function deleteMatrixRow(row: CostLiteRecord): Promise<void> {
+  if (pricingBusy.value) return;
   if (!row.ruleId) {
     const index = matrixRows.value.indexOf(row);
     if (index >= 0) matrixRows.value.splice(index, 1);
@@ -2061,15 +2208,10 @@ async function deleteMatrixRow(row: CostLiteRecord): Promise<void> {
     api().getRuleGovernance ? () => api().getRuleGovernance!(source.ruleId) : undefined,
   );
   if (!confirmed) return;
-  try {
-    await api().deleteRules([source.ruleId]);
-    await loadRules();
-    await rebuildMatrixRows();
-    ElMessage.success("规则已删除");
-  } catch (error) {
-    const refreshed = await refreshMatrixAfterFailure();
-    ElMessage.error(`${errorMessage(error, "规则删除失败")}；${refreshed ? "当前规则状态已刷新" : "当前规则状态刷新失败，请手动刷新"}`);
-  }
+  matrixDeletedRuleIds.value.push(source.ruleId);
+  const index = matrixRows.value.indexOf(row);
+  if (index >= 0) matrixRows.value.splice(index, 1);
+  ElMessage.info("该行已移出草稿，点击“保存费率表”后删除生效");
 }
 
 async function openMatrixAdvanced(row: CostLiteRecord): Promise<void> {
@@ -2082,7 +2224,21 @@ async function openMatrixAdvanced(row: CostLiteRecord): Promise<void> {
   // the user does not lose context or mistake an unavailable rule for a
   // successfully opened editor.
   await openRuleDialog(source);
-  if (ruleDialogVisible.value) matrixDialogVisible.value = false;
+}
+
+async function resetPricingDraft(): Promise<void> {
+  if (!(await mayDiscardPricing())) return;
+  await loadRules();
+}
+
+async function refreshFormulaAssets(): Promise<void> {
+  if (!selectedSceneId.value) return;
+  try { formulaOptions.value = await api().listFormulaOptions(selectedSceneId.value); }
+  catch (error) { ElMessage.error(errorMessage(error, "公式列表刷新失败")); }
+}
+
+async function formulaPricingSaved(): Promise<void> {
+  await Promise.all([loadRules(), refreshFormulaAssets()]);
 }
 
 async function saveRule(): Promise<void> {
@@ -2138,6 +2294,7 @@ async function previewRule(): Promise<void> {
 }
 
 async function deleteRule(rule: CostLiteRecord): Promise<void> {
+  if (!(await mayDiscardPricing())) return;
   const confirmed = await confirmGovernedDelete(
     `规则“${rule.ruleName || rule.ruleCode}”`,
     api().getRuleGovernance
@@ -2194,6 +2351,7 @@ function parseJsonObject(text: string, label: string): unknown {
 }
 
 async function openFormulaDialog(formula?: CostLiteRecord): Promise<void> {
+  if (!(await mayDiscardPricing())) return;
   if (!selectedSceneId.value || !ensureFormulaManagement()) return;
   const defaultInput = "{\n  \"quantity\": 8\n}";
   resetObject(formulaForm, {
@@ -2307,6 +2465,7 @@ async function testFormula(): Promise<void> {
 }
 
 async function deleteFormula(formula: CostLiteRecord): Promise<void> {
+  if (!(await mayDiscardPricing())) return;
   if (!ensureFormulaManagement() || !api().getFormulaGovernance || !api().deleteFormulas) return;
   const confirmed = await confirmGovernedDelete(
     `公式“${formula.formulaName || formula.formulaCode}”`,
@@ -2351,6 +2510,26 @@ async function showFormulaVersion(version: CostLiteRecord): Promise<void> {
   }
 }
 
+async function compareFormulaVersion(version: CostLiteRecord): Promise<void> {
+  if (!api().getFormulaVersion || !api().getFormula) return;
+  loading.detail = true;
+  try {
+    const [history, current] = await Promise.all([
+      api().getFormulaVersion!(version.versionId),
+      api().getFormula!(formulaVersionFormula.value.formulaId),
+    ]);
+    openComparison("公式历史比对", [{
+      title: "公式快照",
+      left: history.snapshotJson || history,
+      right: current,
+    }], "历史版本 " + version.versionNo, "当前公式");
+  } catch (error) {
+    ElMessage.error(errorMessage(error, "公式比对加载失败"));
+  } finally {
+    loading.detail = false;
+  }
+}
+
 async function rollbackFormulaVersion(version: CostLiteRecord): Promise<void> {
   if (!api().rollbackFormulaVersion) return;
   const confirmed = await confirmAction(
@@ -2378,6 +2557,7 @@ const publishRules: FormRules = {
 
 async function runPublishPrecheck(): Promise<void> {
   if (!selectedSceneId.value) return;
+  if (pricingDirty.value) { ElMessage.warning("请先保存当前费目的计价修改，再进行发布检查"); return; }
   loading.precheck = true;
   try {
     const result = await api().precheckVersion(selectedSceneId.value);
@@ -2396,6 +2576,7 @@ async function runPublishPrecheck(): Promise<void> {
 }
 
 function openPublishDialog(): void {
+  if (pricingDirty.value) { ElMessage.warning("请先保存当前费目的计价修改，再发布版本"); return; }
   publishForm.publishDesc = "";
   publishForm.activateNow = true;
   publishDialogVisible.value = true;
@@ -2497,10 +2678,23 @@ async function showPublishDiff(version: CostLiteRecord): Promise<void> {
       fromVersionId: previousVersionId,
       toVersionId: version.versionId,
     });
-    openJsonDetail(
-      `版本差异 ${version.previousVersionNo || previousVersionId} → ${version.versionNo || version.versionId}`,
-      diff,
-    );
+    const sections: Array<{ title: string; left: unknown; right: unknown }> = [
+      { title: "场景", left: diff.fromScene, right: diff.toScene },
+    ];
+    for (const item of diff.feeDiffs || []) {
+      const name = item.feeName || item.feeCode;
+      sections.push({ title: name + " · 费目", left: item.fromFee, right: item.toFee });
+      sections.push({ title: name + " · 规则", left: item.fromRules, right: item.toRules });
+      sections.push({ title: name + " · 要素", left: item.fromVariables, right: item.toVariables });
+    }
+    for (const item of diff.ruleDiffs || []) {
+      const name = item.ruleName || item.ruleCode;
+      sections.push({ title: name + " · 规则配置", left: item.fromRule, right: item.toRule });
+      sections.push({ title: name + " · 条件", left: item.fromConditions, right: item.toConditions });
+      sections.push({ title: name + " · 阶梯", left: item.fromTiers, right: item.toTiers });
+    }
+    openComparison("发布版本比对", sections,
+      "版本 " + previousVersionId, "版本 " + (version.versionNo || version.versionId));
   } catch (error) {
     ElMessage.error(errorMessage(error, "版本差异加载失败"));
   } finally {
@@ -2515,6 +2709,10 @@ const simulationForm = reactive<CostLiteRecord>({
   inputJson: "{\n  \"bizNo\": \"DEMO-001\"\n}",
 });
 const simulationResult = ref<CostLiteRecord>({});
+const simulationResultTab = ref<"result" | "explain" | "response">("result");
+const selectedBatchSimulationIndex = ref(0);
+const completedSimulationIncludeExplain = ref(false);
+const hasSimulationResult = computed(() => Object.keys(simulationResult.value).length > 0);
 const batchSimulationRows = computed(() => {
   const records = simulationResult.value.records;
   if (!Array.isArray(records)) {
@@ -2531,6 +2729,31 @@ const batchSimulationAmountTotal = computed(() => batchSimulationRows.value.redu
   (total, row) => total + Number(row.result.amountTotal || 0),
   0,
 ));
+const selectedSimulationEntry = computed<CostLiteRecord>(() => batchSimulationRows.value.length
+  ? batchSimulationRows.value[selectedBatchSimulationIndex.value]?.record || batchSimulationRows.value[0].record
+  : simulationResult.value);
+const selectedCalculationResult = computed<CostLiteRecord>(() => selectedSimulationEntry.value.result || {});
+const selectedSimulationExplain = computed<CostLiteRecord>(() => selectedSimulationEntry.value.explain || {});
+const selectedSimulationStatus = computed(() => selectedSimulationEntry.value.status || selectedSimulationEntry.value.record?.status);
+const selectedSimulationError = computed(() => selectedSimulationStatus.value === "FAILED"
+  ? String(selectedSimulationEntry.value.errorMessage || selectedSimulationEntry.value.record?.errorMessage
+    || "试算失败，请查看试算日志中的异常原因")
+  : "");
+const hasSimulationExplain = computed(() => Object.keys(selectedSimulationExplain.value).length > 0);
+const displayedSimulationJson = computed(() => simulationResultTab.value === "response"
+  ? simulationResult.value
+  : simulationResultTab.value === "explain" ? selectedSimulationExplain.value : selectedCalculationResult.value);
+const displayedSimulationTitle = computed(() => ({
+  result: "计算结果 JSON",
+  explain: "规则解释 JSON",
+  response: "完整响应 JSON",
+})[simulationResultTab.value]);
+
+function openSimulationResultDetail(): void {
+  detailTitle.value = displayedSimulationTitle.value;
+  detailJson.value = displayedSimulationJson.value;
+  detailVisible.value = true;
+}
 
 const integrationExample = computed(() => {
   const sceneId = selectedSceneId.value || "<sceneId>";
@@ -2599,9 +2822,9 @@ const integrationExample = computed(() => {
 });
 
 function trialScopeLabel(): string {
-  if (!trialFeeId.value) return "场景全部费目";
-  const fee = fees.value.find((item) => String(item.feeId) === String(trialFeeId.value));
-  return fee ? `指定费目：${fee.feeName}` : "场景全部费目";
+  if (!trialFeeIds.value.length) return "全场景";
+  const names = trialFeeIds.value.map((id) => fees.value.find((item) => String(item.feeId) === String(id))?.feeName || String(id));
+  return (names.length === 1 ? "单费用：" : "多费用：") + names.join("、");
 }
 
 function openIntegrationExample(): void {
@@ -2640,7 +2863,7 @@ async function fillInputTemplate(): Promise<void> {
   try {
     const template = await api().getInputTemplate(
       selectedSceneId.value,
-      trialFeeId.value ? [trialFeeId.value] : undefined,
+      trialFeeIds.value.length ? trialFeeIds.value : undefined,
     );
     const value = template.inputJson || template.sampleInputJson || template.template || template;
     if (simulationMode.value === "batch") {
@@ -2696,7 +2919,7 @@ async function runSimulation(): Promise<void> {
     const request = {
       sceneId: selectedSceneId.value,
       versionId: simulationForm.versionId || activeVersionId.value,
-      feeId: trialFeeId.value || undefined,
+      feeIds: trialFeeIds.value.length ? trialFeeIds.value : undefined,
       billMonth: simulationForm.billMonth,
       inputJson: JSON.stringify(parsed),
       includeExplain: simulationForm.includeExplain,
@@ -2704,15 +2927,70 @@ async function runSimulation(): Promise<void> {
     simulationResult.value = simulationMode.value === "batch"
       ? await api().executeSimulationBatch(request)
       : await api().executeSimulation(request);
-    ElMessage.success(simulationMode.value === "batch"
-      ? "批量试算完成，每条数据的日志和结果已留存"
-      : "试算完成，试算日志和结果已留存");
+    completedSimulationIncludeExplain.value = request.includeExplain;
+    selectedBatchSimulationIndex.value = 0;
+    simulationResultTab.value = "result";
+    const failed = simulationMode.value === "batch"
+      ? Number(simulationResult.value.failedCount || 0) > 0
+      : simulationResult.value.record?.status === "FAILED";
+    if (failed) {
+      ElMessage.error(simulationResult.value.record?.errorMessage || "批量试算存在失败，请查看日志中的异常原因");
+    } else {
+      ElMessage.success("试算完成，试算日志和结果已留存");
+    }
+    logQuery.pageNum = 1;
+    logQuery.status = "";
     await loadBillingLogs();
   } catch (error) {
     ElMessage.error(errorMessage(error, "计费执行失败"));
   } finally {
     loading.running = false;
   }
+}
+
+function openComparison(
+  title: string,
+  sections: Array<{ title: string; left: unknown; right: unknown }>,
+  leftTitle = "基准版本",
+  rightTitle = "目标版本",
+): void {
+  comparisonTitle.value = title;
+  comparisonSections.value = sections;
+  comparisonLeftTitle.value = leftTitle;
+  comparisonRightTitle.value = rightTitle;
+  comparisonActive.value = "0";
+  comparisonVisible.value = true;
+}
+
+async function compareBillingLogs(): Promise<void> {
+  if (selectedLogRows.value.length !== 2) return;
+  const ids = selectedLogRows.value.map((row) => row.simulationId);
+  loading.detail = true;
+  try {
+    const [left, right] = await Promise.all(ids.map((id) => api().getBillingLog(id)));
+    openComparison("试算日志比对", [
+      { title: "输入", left: left.input, right: right.input },
+      { title: "要素", left: left.variables, right: right.variables },
+      { title: "结果", left: left.result, right: right.result },
+      { title: "解释", left: left.explain, right: right.explain },
+      { title: "日志", left: left.record, right: right.record },
+    ], `日志 ${ids[0]}`, `日志 ${ids[1]}`);
+  } catch (error) {
+    ElMessage.error(errorMessage(error, "试算日志比对加载失败"));
+  } finally {
+    loading.detail = false;
+  }
+}
+
+function logFeeScope(row: CostLiteRecord): string {
+  const labels: Record<string, string> = { ALL: "全场景", SINGLE: "单费用", MULTIPLE: "多费用" };
+  const scope = labels[String(row.feeScope || "")];
+  return scope ? scope + (row.feeName ? " · " + row.feeName : "") : "—";
+}
+
+function canSelectBillingLog(row: CostLiteRecord): boolean {
+  return selectedLogRows.value.length < 2
+    || selectedLogRows.value.some((item) => item.simulationId === row.simulationId);
 }
 
 const logQuery = reactive({ pageNum: 1, pageSize: 20, status: "" });
@@ -2726,6 +3004,7 @@ async function loadBillingLogs(): Promise<void> {
       ...logQuery,
       sceneId: selectedSceneId.value,
     });
+    selectedLogRows.value = [];
     billingLogs.value = page.rows;
     billingLogTotal.value = page.total;
   } catch (error) {
@@ -2750,11 +3029,26 @@ async function showBillingLog(row: CostLiteRecord): Promise<void> {
   }
 }
 
-onMounted(initialize);
+function warnUnsavedPricing(event: BeforeUnloadEvent): void {
+  if (!pricingDirty.value) return;
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+async function refreshWorkbench(): Promise<void> {
+  if (!(await mayDiscardPricing())) return;
+  await initialize();
+}
+
+onMounted(() => {
+  window.addEventListener("beforeunload", warnUnsavedPricing);
+  void initialize();
+});
+onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPricing));
 </script>
 
 <template>
-  <div class="cost-lite-workbench" v-loading="loading.bootstrap">
+  <div class="cost-lite-workbench" :class="[`workbench-${layoutMode}`, { 'is-resizing': isResizing }]" v-loading="loading.bootstrap">
     <header class="workbench-header">
       <div class="header-main">
         <div>
@@ -2769,7 +3063,7 @@ onMounted(initialize);
           </div>
         </div>
         <div class="header-actions">
-          <el-button :icon="Refresh" circle title="刷新" @click="initialize" />
+          <el-button :icon="Refresh" circle title="刷新" @click="refreshWorkbench" />
           <el-button :icon="Link" :disabled="!selectedSceneId" @click="openIntegrationExample">
             接口示例
           </el-button>
@@ -2842,8 +3136,12 @@ onMounted(initialize);
       </div>
     </header>
 
-    <main class="configuration-grid">
-      <section class="work-panel scene-panel">
+    <div v-if="layoutMode !== 'narrow'" class="workspace-toolbar">
+      <span>拖动分隔条调整面板宽度和高度</span>
+      <el-button link :icon="Refresh" @click="resetLayout">重置布局</el-button>
+    </div>
+    <main ref="workspaceRef" class="configuration-grid" :class="`layout-${layoutMode}`" :style="layoutStyle">
+      <section id="workbench-scene-panel" class="work-panel scene-panel">
         <div class="panel-header">
           <div class="panel-title">
             <Connection class="panel-icon" />
@@ -2882,9 +3180,15 @@ onMounted(initialize);
         </div>
       </section>
 
-      <section class="work-panel master-panel" v-loading="loading.context">
+      <div
+        v-if="layoutMode !== 'narrow'"
+        v-bind="separatorProps('scene', 'workbench-scene-panel workbench-master-panel')"
+        class="workspace-resizer scene-resizer"
+      ><span /></div>
+
+      <section id="workbench-master-panel" class="work-panel master-panel" v-loading="loading.context">
         <div class="panel-header tab-header">
-          <el-tabs v-model="centerTab" class="master-tabs">
+          <el-tabs v-model="centerTab" class="master-tabs" stretch>
             <el-tab-pane name="fees">
               <template #label><Coin class="tab-icon" />费目</template>
             </el-tab-pane>
@@ -2895,6 +3199,9 @@ onMounted(initialize);
               <template #label><DocumentChecked class="tab-icon" />公式</template>
             </el-tab-pane>
           </el-tabs>
+        </div>
+        <div class="master-toolbar">
+          <span>{{ centerTab === 'fees' ? `${fees.length} 个费目` : centerTab === 'variables' ? `${variables.length} 个要素` : `${formulaOptions.length} 个公式` }}</span>
           <div class="panel-actions">
             <el-button
               v-if="centerTab === 'variables'"
@@ -2917,12 +3224,11 @@ onMounted(initialize);
             <el-button
               type="primary"
               :icon="Plus"
-              circle
               :title="centerTab === 'fees' ? '新增费目' : centerTab === 'variables' ? '新增要素' : '新增公式'"
               :disabled="!selectedSceneId"
               v-hasPermi="masterWritePermissions"
               @click="centerTab === 'fees' ? openFeeDialog() : centerTab === 'variables' ? openVariableDialog() : openFormulaDialog()"
-            />
+            >{{ centerTab === 'fees' ? '新增费目' : centerTab === 'variables' ? '新增要素' : '新增公式' }}</el-button>
           </div>
         </div>
 
@@ -2940,16 +3246,18 @@ onMounted(initialize);
             <span class="master-row-content">
               <span class="master-row-title">
                 <strong>{{ fee.feeName }}</strong>
-                <el-tag :type="statusTagType('cost_fee_status', fee.status)" size="small">{{ dictLabel('cost_fee_status', fee.status) }}</el-tag>
               </span>
               <small>{{ fee.feeCode }} · {{ fee.feeCategory || '未分类' }} · {{ fee.unitCode || '未设单位' }}</small>
               <span class="row-summary">{{ fee.factorSummary || fee.scopeDescription || '暂无影响因素摘要' }}</span>
             </span>
-            <span class="row-actions" @click.stop>
+            <span class="master-row-footer">
+              <el-tag :type="statusTagType('cost_fee_status', fee.status)" size="small">{{ dictLabel('cost_fee_status', fee.status) }}</el-tag>
+              <span class="row-actions" @click.stop>
                 <el-button link :icon="Setting" title="设置要素" v-hasPermi="['cost:lite:variable:write', 'cost:lite:manage']" @click="openFeeVariableDialog(fee)" />
                 <el-button link :icon="Edit" title="编辑" v-hasPermi="['cost:lite:fee:write', 'cost:lite:manage']" @click="openFeeDialog(fee)" />
                 <el-button v-if="String(fee.status) === '0'" link type="warning" :icon="Warning" title="停用" v-hasPermi="['cost:lite:fee:write', 'cost:lite:manage']" @click="disableFee(fee)" />
                 <el-button link type="danger" :icon="Delete" title="删除" v-hasPermi="['cost:lite:fee:write', 'cost:lite:manage']" @click="deleteFee(fee)" />
+              </span>
             </span>
           </div>
           <el-empty v-if="!fees.length" description="当前场景暂无费目" :image-size="64" />
@@ -3031,66 +3339,129 @@ onMounted(initialize);
         </div>
       </section>
 
-      <section class="work-panel rule-panel" v-loading="loading.rules">
+      <div
+        v-if="layoutMode === 'wide'"
+        v-bind="separatorProps('master', 'workbench-master-panel workbench-rule-panel')"
+        class="workspace-resizer master-resizer"
+      ><span /></div>
+      <div
+        v-if="layoutMode === 'medium'"
+        v-bind="separatorProps('rows', 'workbench-scene-panel workbench-master-panel workbench-rule-panel')"
+        class="workspace-resizer workspace-resizer-horizontal rows-resizer"
+      ><span /></div>
+
+      <section id="workbench-rule-panel" class="work-panel rule-panel" v-loading="loading.rules || pricingBusy">
         <div class="panel-header">
           <div class="panel-title">
             <Tickets class="panel-icon" />
-            <span>规则与费率</span>
+            <span>计价维护</span>
             <el-tag size="small" effect="plain">{{ rules.length }}</el-tag>
           </div>
           <div class="panel-header-actions">
-            <el-button :loading="loading.matrix" :disabled="!selectedFeeId" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="openRateMatrix">动态矩阵维护</el-button>
-            <el-button type="primary" :icon="Plus" :disabled="!selectedFeeId" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="openRuleDialog()">新增规则</el-button>
+            <el-tag v-if="matrixDirty" type="warning" size="small">费率表未保存</el-tag>
+            <el-button :loading="loading.matrix" :disabled="!selectedFeeId" :icon="Refresh" title="刷新当前费目计价配置" @click="resetPricingDraft" />
           </div>
         </div>
-        <div v-if="selectedFee" class="fee-context">
-          <div>
-            <strong>{{ selectedFee.feeName }}</strong>
-            <span>{{ selectedFee.feeCode }}</span>
-          </div>
-          <div class="linked-tags">
-            <span>关联要素</span>
-            <el-tag v-for="item in feeVariableOptions.slice(0, 6)" :key="item.variableCode" size="small" effect="plain">
-              {{ item.variableName || item.variableCode }}
-            </el-tag>
-            <small v-if="!feeVariableOptions.length">未设置要素</small>
-            <el-button link type="primary" :icon="Setting" v-hasPermi="['cost:lite:variable:write', 'cost:lite:manage']" @click="openFeeVariableDialog(selectedFee)">设置要素</el-button>
-          </div>
-        </div>
-        <el-alert
-          v-if="feeVariableOptions.length && matrixExcludedVariableCount"
-          class="matrix-safety-note"
-          title="部分要素未进入动态矩阵"
-          type="info"
-          :closable="false"
-          show-icon
-        >
-          <template #default>日期/时间、阶梯计量、高基数字典和业务主数据保留在高级规则中；业务字典只有在选项总数不超过 {{ MATRIX_OPTION_LIMIT }} 且分页完整时才生成动态列。</template>
-        </el-alert>
-        <div class="rule-list">
-          <article v-for="rule in rules" :key="rule.ruleId" class="rule-row">
-            <div class="rule-row-main">
-              <div class="rule-heading">
-                <strong>{{ rule.ruleName || rule.ruleCode }}</strong>
-                <el-tag size="small" type="primary" effect="plain">{{ ruleTypeText(rule.ruleType) }}</el-tag>
-                <el-tag :type="statusTagType('cost_rule_status', rule.status)" size="small">{{ dictLabel('cost_rule_status', rule.status) }}</el-tag>
-              </div>
-              <div class="rule-meta">
-                <span>{{ rule.ruleCode }}</span>
-                <span>优先级 {{ rule.priority ?? 0 }}</span>
-                <span v-if="rule.quantityVariableCode">计量：{{ variableName(rule.quantityVariableCode) }}</span>
-              </div>
-              <p>{{ rule.conditionSummary || '无附加条件' }}</p>
+        <el-empty v-if="!selectedFee" description="请在左侧选择场景和费目，开始维护费率或金额公式" :image-size="80" />
+        <div v-else class="fee-pricing-content">
+          <div class="fee-context">
+            <div>
+              <strong>{{ selectedFee.feeName }}</strong>
+              <span>{{ selectedFee.feeCode }}</span>
             </div>
-            <div class="rule-row-actions">
-              <el-button :icon="Edit" circle title="编辑规则" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="openRuleDialog(rule)" />
-              <el-button type="danger" plain :icon="Delete" circle title="删除规则" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="deleteRule(rule)" />
+            <div class="linked-tags">
+              <span>关联要素</span>
+              <el-tag v-for="item in feeVariableOptions" :key="item.variableCode" size="small" effect="plain">
+                {{ item.variableName || item.variableCode }}
+              </el-tag>
+              <small v-if="!feeVariableOptions.length">未设置要素</small>
+              <el-button link type="primary" :icon="Setting" v-hasPermi="['cost:lite:variable:write', 'cost:lite:manage']" @click="openFeeVariableDialog(selectedFee)">设置要素</el-button>
             </div>
-          </article>
-          <el-empty v-if="!rules.length" :description="selectedFeeId ? '当前费目暂无规则' : '请先选择费目'" :image-size="64" />
+          </div>
+          <el-tabs v-model="pricingMode" class="pricing-tabs" :before-leave="() => !pricingBusy">
+            <el-tab-pane label="动态费率表" name="matrix">
+              <el-alert v-if="matrixExcludedVariableCount" class="matrix-safety-note" title="部分要素需通过高级兼容入口维护" type="info" :closable="false">
+                <template #default>{{ matrixExcludedVariableSummary }}。现有配置均保留，可从高级兼容入口维护。</template>
+              </el-alert>
+              <div class="matrix-summary-toolbar">
+                <div class="matrix-summary-heading">
+                  <strong>费率配置</strong>
+                  <span>{{ matrixRows.length }} 条 · {{ matrixColumns.length }} 个条件要素</span>
+                  <el-tag v-if="matrixDirty" type="warning" size="small">有未保存修改</el-tag>
+                </div>
+                <div class="matrix-summary-actions">
+                  <el-button :icon="Refresh" :disabled="loading.rules || loading.matrix || matrixSaving" title="刷新费率配置" @click="resetPricingDraft" />
+                  <el-button :icon="Setting" :disabled="loading.rules || loading.matrix" @click="showRateMatrix">维护动态矩阵</el-button>
+                  <el-button type="primary" :icon="Plus" :disabled="loading.rules || loading.matrix || matrixSaving" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="addMatrixRow(); showRateMatrix()">新增费率</el-button>
+                </div>
+              </div>
+              <el-table :data="orderedMatrixRows" size="small" stripe class="matrix-summary-table" empty-text="当前费目暂无费率，点击“新增费率”开始配置">
+                <el-table-column label="适用条件" min-width="260">
+                  <template #default="{ row }">{{ matrixConditionSummary(row) }}</template>
+                </el-table-column>
+                <el-table-column label="计价方式" width="105">
+                  <template #default="{ row }">{{ row.ruleType === 'FIXED_AMOUNT' ? '固定金额' : '固定费率' }}</template>
+                </el-table-column>
+                <el-table-column label="费率 / 金额" min-width="150">
+                  <template #default="{ row }">{{ matrixPriceSummary(row) }}</template>
+                </el-table-column>
+                <el-table-column label="状态" width="78">
+                  <template #default="{ row }"><el-tag :type="String(row.status) === '1' ? 'info' : 'success'" size="small">{{ String(row.status) === '1' ? '停用' : '启用' }}</el-tag></template>
+                </el-table-column>
+              </el-table>
+              <div v-if="orderedMatrixRows.length" class="matrix-summary-cards">
+                <article v-for="row in orderedMatrixRows" :key="row.ruleId || row.ruleCode" class="matrix-summary-card">
+                  <div class="matrix-summary-card-condition">{{ matrixConditionSummary(row) }}</div>
+                  <div class="matrix-summary-card-details">
+                    <span>{{ row.ruleType === 'FIXED_AMOUNT' ? '固定金额' : '固定费率' }} · {{ matrixPriceSummary(row) }}</span>
+                    <el-tag :type="String(row.status) === '1' ? 'info' : 'success'" size="small">{{ String(row.status) === '1' ? '停用' : '启用' }}</el-tag>
+                  </div>
+                </article>
+              </div>
+              <el-empty v-else class="matrix-summary-empty" description="当前费目暂无费率，点击“新增费率”开始配置" :image-size="48" />
+              <p class="matrix-summary-note">匹配条件和值以业务名称显示；同列多选任一命中，不同要素同时满足。</p>
+            </el-tab-pane>
+            <el-tab-pane label="金额公式" name="formula">
+              <FeePricingFormula
+                ref="feeFormulaEditor"
+                :key="String(selectedFeeId)"
+                :api="api()"
+                :scene-id="selectedSceneId!"
+                :fee="selectedFee"
+                :rules="matrixSourceRules"
+                :formulas="formulaOptions"
+                :variables="feeVariableOptions"
+                :dictionaries="dictionaryOptions"
+                :option-map="variableOptionMap"
+                :option-loading="variableOptionLoading"
+                :fingerprint="ruleFingerprint"
+                :blocked="matrixDirty || loading.rules || (Boolean(api().getRulesBatch) && !ruleFingerprint)"
+                :blocked-reason="loading.rules ? '正在加载当前费目计价配置，请稍候。' : (Boolean(api().getRulesBatch) && !ruleFingerprint) ? '计价配置尚未成功加载，请刷新当前费目后继续维护。' : undefined"
+                @saved="formulaPricingSaved"
+                @assets="refreshFormulaAssets"
+                @options="handleConditionOptionSearch"
+                @advanced="openMatrixAdvanced"
+              />
+            </el-tab-pane>
+          </el-tabs>
+          <el-collapse class="pricing-legacy">
+            <el-collapse-item :title="`高级兼容：历史规则与执行配置（${matrixAdvancedRules.length}）`" name="legacy">
+              <el-alert title="历史阶梯、复杂条件和公式原样保留。费率表与金额公式共同参与当前费目计价，切换页签不会替换或停用其他配置。" type="info" :closable="false" />
+              <article v-for="rule in matrixAdvancedRules" :key="rule.ruleId" class="rule-row">
+                <div class="rule-row-main"><div class="rule-heading"><strong>{{ rule.ruleName || rule.ruleCode }}</strong><el-tag size="small">{{ ruleTypeText(rule.ruleType) }}</el-tag></div><small class="rule-meta">优先级 {{ rule.priority ?? 0 }} · 同级顺序 {{ rule.sortNo ?? 0 }} · {{ String(rule.status) === '1' ? '停用' : '启用' }}</small></div>
+                <div class="rule-row-actions"><el-button link @click="openMatrixAdvanced(rule)">高级维护</el-button><el-button link type="danger" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="deleteRule(rule)">删除</el-button></div>
+              </article>
+              <el-button class="legacy-add-button" plain :icon="Plus" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="openRuleDialog()">新增高级兼容规则</el-button>
+            </el-collapse-item>
+          </el-collapse>
         </div>
       </section>
     </main>
+    <div
+      v-if="layoutMode !== 'narrow'"
+      v-bind="separatorProps('height')"
+      class="workspace-resizer workspace-resizer-horizontal height-resizer"
+    ><span /></div>
 
     <section class="runtime-band">
       <el-tabs v-model="bottomTab" class="runtime-tabs">
@@ -3114,7 +3485,7 @@ onMounted(initialize);
                   format="YYYY-MM"
                   placeholder="账期"
                 />
-                <el-select v-model="trialFeeId" clearable placeholder="试算范围：场景全部费目">
+                <el-select v-model="trialFeeIds" multiple collapse-tags collapse-tags-tooltip clearable placeholder="试算范围：全场景">
                   <el-option
                     v-for="fee in fees"
                     :key="fee.feeId"
@@ -3126,14 +3497,15 @@ onMounted(initialize);
                   <el-radio-button label="single">单条试算</el-radio-button>
                   <el-radio-button label="batch">批量试算</el-radio-button>
                 </el-radio-group>
-                <el-checkbox v-model="simulationForm.includeExplain">返回解释</el-checkbox>
+                <el-tooltip content="勾选后返回规则命中、条件判断和定价过程，可在右侧「规则解释」页查看" placement="top">
+                  <el-checkbox v-model="simulationForm.includeExplain">返回解释</el-checkbox>
+                </el-tooltip>
                 <el-button :loading="loading.template" @click="fillInputTemplate">生成模板</el-button>
               </div>
-              <el-input
+              <JsonEditor
                 v-model="simulationForm.inputJson"
-                type="textarea"
+                title="试算输入 JSON"
                 :autosize="{ minRows: 8, maxRows: 16 }"
-                spellcheck="false"
               />
               <div class="simulation-scope-note">
                 当前试算：{{ trialScopeLabel() }}；{{ simulationMode === 'batch' ? '批量输入必须是对象数组，每条建议带唯一 bizNo；' : '' }}输入区请替换为业务系统真实请求数据。
@@ -3147,25 +3519,57 @@ onMounted(initialize);
             <div class="result-preview">
               <div class="preview-header">
                 <strong>执行结果</strong>
-                <el-button v-if="Object.keys(simulationResult).length" link :icon="View" @click="detailTitle = '执行结果'; detailJson = simulationResult; detailVisible = true">展开</el-button>
+                <el-button v-if="hasSimulationResult" link :icon="View" @click="openSimulationResultDetail">展开当前内容</el-button>
               </div>
-              <div v-if="simulationMode === 'batch' && batchSimulationRows.length" class="batch-result-summary">
+              <div v-if="batchSimulationRows.length" class="batch-result-summary">
                 <div class="batch-result-summary-header">
-                  <span>批量金额摘要</span>
+                  <span>批量金额摘要 · 点击业务号查看该条详情</span>
                   <strong>合计 {{ formatSimulationAmount(batchSimulationAmountTotal) }}</strong>
                 </div>
                 <div class="batch-result-list">
-                  <div v-for="row in batchSimulationRows" :key="row.record.simulationId" class="batch-result-row">
+                  <button
+                    v-for="(row, index) in batchSimulationRows"
+                    :key="row.record.simulationId || index"
+                    type="button"
+                    class="batch-result-row"
+                    :class="{ 'is-active': selectedBatchSimulationIndex === index }"
+                    :aria-pressed="selectedBatchSimulationIndex === index"
+                    @click="selectedBatchSimulationIndex = index"
+                  >
                     <strong class="batch-result-biz-no">{{ row.record.bizNo || '-' }}</strong>
                     <el-tag :type="statusTagType('cost_simulation_status', row.record.status)" size="small">
                       {{ dictLabel('cost_simulation_status', row.record.status) }}
                     </el-tag>
-                    <span class="batch-result-fees">{{ simulationFeeSummary(row.result) }}</span>
-                    <strong class="batch-result-amount">{{ formatSimulationAmount(row.result.amountTotal) }}</strong>
-                  </div>
+                    <span class="batch-result-fees" :class="{ 'is-error': row.record.status === 'FAILED' }">{{ row.record.status === 'FAILED' ? row.record.errorMessage || '试算失败' : simulationFeeSummary(row.result) }}</span>
+                    <strong class="batch-result-amount">{{ row.record.status === 'FAILED' ? '—' : formatSimulationAmount(row.result.amountTotal) }}</strong>
+                  </button>
                 </div>
               </div>
-              <pre>{{ Object.keys(simulationResult).length ? JSON.stringify(simulationResult, null, 2) : '等待执行' }}</pre>
+              <div v-else-if="hasSimulationResult" class="single-result-summary">
+                <span>本次金额</span>
+                <strong>{{ selectedSimulationStatus === 'FAILED' ? '—' : formatSimulationAmount(selectedCalculationResult.amountTotal) }}</strong>
+                <el-tag :type="statusTagType('cost_simulation_status', selectedSimulationStatus)" size="small">{{ dictLabel('cost_simulation_status', selectedSimulationStatus) }}</el-tag>
+              </div>
+              <template v-if="hasSimulationResult">
+                <el-alert v-if="selectedSimulationError" class="result-preview-error" type="error" :title="selectedSimulationError" :closable="false" show-icon />
+                <el-tabs v-model="simulationResultTab" class="result-preview-tabs">
+                  <el-tab-pane label="计算结果" name="result" lazy>
+                    <JsonEditor :model-value="selectedCalculationResult" title="计算结果 JSON" readonly :rows="10" />
+                  </el-tab-pane>
+                  <el-tab-pane label="规则解释" name="explain" lazy>
+                    <el-alert v-if="!completedSimulationIncludeExplain" type="info" title="本次未勾选「返回解释」；勾选后重新试算可查看命中规则、条件判断和定价过程。" :closable="false" />
+                    <el-alert v-else-if="!hasSimulationExplain" type="info" title="本次没有可展示的规则解释。" :closable="false" />
+                    <template v-else>
+                      <p class="result-preview-description">来自响应的 explain 字段；批量试算显示当前所选业务号的解释。</p>
+                      <JsonEditor :model-value="selectedSimulationExplain" title="规则解释 JSON" readonly :rows="10" />
+                    </template>
+                  </el-tab-pane>
+                  <el-tab-pane label="完整响应" name="response" lazy>
+                    <JsonEditor :model-value="simulationResult" title="完整响应 JSON" readonly :rows="10" />
+                  </el-tab-pane>
+                </el-tabs>
+              </template>
+              <el-empty v-else description="等待执行" :image-size="48" />
             </div>
           </div>
         </el-tab-pane>
@@ -3176,12 +3580,16 @@ onMounted(initialize);
             <el-select v-model="logQuery.status" clearable placeholder="全部状态" style="width: 140px" @change="logQuery.pageNum = 1; loadBillingLogs()">
               <el-option v-for="item in dictOptions('cost_simulation_status')" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
+            <el-button :disabled="selectedLogRows.length !== 2" :loading="loading.detail" @click="compareBillingLogs">比对选中日志（{{ selectedLogRows.length }}/2）</el-button>
             <el-button :icon="Refresh" @click="loadBillingLogs">刷新</el-button>
           </div>
-          <el-table :data="billingLogs" v-loading="loading.logs" size="small" border height="300">
+          <el-table :data="billingLogs" v-loading="loading.logs" size="small" border height="300" @selection-change="selectedLogRows = $event">
+            <el-table-column type="selection" width="44" :selectable="canSelectBillingLog" />
             <el-table-column prop="simulationId" label="日志ID" width="90" />
             <el-table-column prop="sceneName" label="场景" min-width="140" />
-            <el-table-column prop="feeName" label="费目" min-width="140" />
+            <el-table-column label="试算范围 / 费目" min-width="220" show-overflow-tooltip>
+              <template #default="{ row }">{{ logFeeScope(row) }}</template>
+            </el-table-column>
             <el-table-column prop="simulationStatus" label="状态" width="90">
               <template #default="{ row }">
                 <el-tag :type="statusTagType('cost_simulation_status', row.simulationStatus || row.status)" size="small">
@@ -3189,8 +3597,12 @@ onMounted(initialize);
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="durationMs" label="耗时(ms)" width="100" />
-            <el-table-column prop="errorMessage" label="异常" min-width="180" show-overflow-tooltip />
+            <el-table-column label="耗时(ms)" width="100">
+              <template #default="{ row }">{{ row.durationMs ?? "—" }}</template>
+            </el-table-column>
+            <el-table-column label="异常" min-width="220" show-overflow-tooltip>
+              <template #default="{ row }"><span :class="{ 'log-error': (row.simulationStatus || row.status) === 'FAILED' }">{{ row.errorMessage || "—" }}</span></template>
+            </el-table-column>
             <el-table-column prop="createTime" label="时间" width="170">
               <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
             </el-table-column>
@@ -3202,6 +3614,7 @@ onMounted(initialize);
             v-model:current-page="logQuery.pageNum"
             v-model:page-size="logQuery.pageSize"
             :total="billingLogTotal"
+            :pager-count="layoutMode === 'narrow' ? 5 : 7"
             layout="total, prev, pager, next"
             @current-change="loadBillingLogs"
             @size-change="logQuery.pageNum = 1; loadBillingLogs()"
@@ -3210,6 +3623,37 @@ onMounted(initialize);
 
       </el-tabs>
     </section>
+
+    <el-dialog
+      v-model="matrixDialogVisible"
+      class="matrix-dialog"
+      :title="`${selectedFee?.feeName || '费目'} · 动态费率矩阵`"
+      width="96vw"
+      top="3vh"
+      :before-close="requestCloseMatrixDialog"
+      destroy-on-close
+    >
+      <RateMatrixEditor
+        :columns="matrixColumns"
+        :rows="matrixRows"
+        :quantity-variables="feeQuantityVariableOptions"
+        :fee-options="fees.filter(fee => String(fee.feeId) !== String(selectedFeeId) && String(fee.status) === '0')"
+        :advanced-rules="matrixAdvancedRules"
+        :loading="loading.matrix"
+        :saving="matrixSaving"
+        @add="addMatrixRow"
+        @copy="copyMatrixRow"
+        @remove="deleteMatrixRow"
+        @move="moveMatrixRow"
+        @advanced="openMatrixAdvanced"
+        @advanced-rule="openMatrixAdvanced"
+      />
+      <template #footer>
+        <el-button @click="requestCloseMatrixDialog()">取消</el-button>
+        <el-button :disabled="!matrixDirty" @click="resetPricingDraft">撤销修改</el-button>
+        <el-button type="primary" :loading="matrixSaving" :disabled="!matrixDirty || loading.matrix" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="saveRateMatrix">保存费率表</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="sceneDialogVisible" :title="sceneForm.sceneId ? '编辑场景' : '新增场景'" width="640px" destroy-on-close>
       <el-form ref="sceneFormRef" :model="sceneForm" :rules="sceneRules" label-width="104px">
@@ -3404,7 +3848,7 @@ onMounted(initialize);
             <el-input v-model="variableForm.optionSourceCode" placeholder="由宿主业务系统适配器解释，如 cargo、port" />
           </el-form-item>
           <el-form-item v-if="['BUSINESS_DICT', 'BUSINESS_MASTER'].includes(variableForm.optionSourceType)" label="选项配置JSON" class="span-2">
-            <el-input v-model="variableForm.optionConfigJson" type="textarea" :rows="2" placeholder="可选；仅放适配器路由/字段配置，不放业务数据明细" />
+            <JsonEditor v-model="variableForm.optionConfigJson" :rows="2" title="选项配置 JSON" placeholder="可选；仅放适配器路由/字段配置，不放业务数据明细" />
           </el-form-item>
           <template v-if="variableForm.sourceType === 'DICT'">
             <el-form-item label="核算字典类型"><el-input v-model="variableForm.dictType" placeholder="例如 cost_business_domain" /></el-form-item>
@@ -3448,18 +3892,18 @@ onMounted(initialize);
                 <el-option label="分页响应" value="PAGE_ENVELOPE" /><el-option label="单对象" value="SINGLE_OBJECT" />
               </el-select>
             </el-form-item>
-            <el-form-item label="鉴权配置" class="span-2"><el-input v-model="variableForm.authConfigJson" type="textarea" :rows="2" placeholder="JSON；已配置密钥编辑时显示为掩码" /></el-form-item>
-            <el-form-item label="查询参数" class="span-2"><el-input v-model="variableForm.queryConfigJson" type="textarea" :rows="2" placeholder="JSON" /></el-form-item>
-            <el-form-item label="请求头配置" class="span-2"><el-input v-model="variableForm.requestHeadersJson" type="textarea" :rows="2" placeholder="JSON" /></el-form-item>
-            <el-form-item label="请求体模板" class="span-2"><el-input v-model="variableForm.bodyTemplateJson" type="textarea" :rows="2" placeholder="JSON" /></el-form-item>
-            <el-form-item label="响应提取" class="span-2"><el-input v-model="variableForm.responseConfigJson" type="textarea" :rows="2" placeholder="JSON" /></el-form-item>
-            <el-form-item label="字段映射" class="span-2"><el-input v-model="variableForm.mappingConfigJson" type="textarea" :rows="2" placeholder="JSON" /></el-form-item>
-            <el-form-item label="分页策略" class="span-2"><el-input v-model="variableForm.pageConfigJson" type="textarea" :rows="2" placeholder="JSON" /></el-form-item>
-            <el-form-item label="适配器配置" class="span-2"><el-input v-model="variableForm.adapterConfigJson" type="textarea" :rows="2" placeholder="JSON" /></el-form-item>
+            <el-form-item label="鉴权配置" class="span-2"><JsonEditor v-model="variableForm.authConfigJson" :rows="4" placeholder="JSON；已配置密钥编辑时显示为掩码" /></el-form-item>
+            <el-form-item label="查询参数" class="span-2"><JsonEditor v-model="variableForm.queryConfigJson" :rows="3" /></el-form-item>
+            <el-form-item label="请求头配置" class="span-2"><JsonEditor v-model="variableForm.requestHeadersJson" :rows="3" /></el-form-item>
+            <el-form-item label="请求体模板" class="span-2"><JsonEditor v-model="variableForm.bodyTemplateJson" :rows="4" /></el-form-item>
+            <el-form-item label="响应提取" class="span-2"><JsonEditor v-model="variableForm.responseConfigJson" :rows="3" /></el-form-item>
+            <el-form-item label="字段映射" class="span-2"><JsonEditor v-model="variableForm.mappingConfigJson" :rows="3" /></el-form-item>
+            <el-form-item label="分页策略" class="span-2"><JsonEditor v-model="variableForm.pageConfigJson" :rows="3" /></el-form-item>
+            <el-form-item label="适配器配置" class="span-2"><JsonEditor v-model="variableForm.adapterConfigJson" :rows="3" /></el-form-item>
           </template>
           <template v-if="variableForm.sourceType === 'FORMULA' || variableForm.variableType === 'FORMULA'">
             <el-form-item label="公式编码"><el-input v-model="variableForm.formulaCode" /></el-form-item>
-            <el-form-item label="公式表达式" class="span-2"><el-input v-model="variableForm.formulaExpr" type="textarea" :rows="3" /></el-form-item>
+            <el-form-item label="公式表达式" class="span-2"><JsonEditor v-model="variableForm.formulaExpr" lang="javascript" :rows="4" /></el-form-item>
           </template>
           <el-form-item label="默认值"><el-input v-model="variableForm.defaultValue" /></el-form-item>
           <el-form-item label="小数精度"><el-input-number v-model="variableForm.precisionScale" :min="0" :max="12" /></el-form-item>
@@ -3499,25 +3943,6 @@ onMounted(initialize);
       <template #footer><el-button @click="groupEditorVisible = false">取消</el-button><el-button type="primary" :loading="loading.saving" v-hasPermi="['cost:lite:group:write', 'cost:lite:manage']" @click="saveVariableGroup">保存</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="matrixDialogVisible" title="动态费率矩阵维护" width="96%" top="4vh" destroy-on-close>
-      <RateMatrixEditor
-        :columns="matrixColumns"
-        :rows="matrixRows"
-        :advanced-rules="matrixAdvancedRules"
-        :loading="loading.matrix"
-        :saving="matrixSaving"
-        @add="addMatrixRow"
-        @copy="copyMatrixRow"
-        @remove="deleteMatrixRow"
-        @advanced="openMatrixAdvanced"
-        @advanced-rule="openMatrixAdvanced"
-      />
-      <template #footer>
-        <el-button @click="matrixDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="matrixSaving" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="saveRateMatrix">保存矩阵</el-button>
-      </template>
-    </el-dialog>
-
     <el-dialog v-model="ruleDialogVisible" :title="ruleForm.ruleId ? '编辑费率规则' : '新增费率规则'" width="980px" destroy-on-close>
       <el-form ref="ruleFormRef" :model="ruleForm" :rules="ruleRules" label-width="96px">
         <div class="dialog-grid rule-base-grid">
@@ -3539,7 +3964,7 @@ onMounted(initialize);
           <el-form-item v-if="ruleForm.ruleType === 'FIXED_RATE' && ruleForm.pricingMode !== 'GROUPED'" label="费率"><el-input-number v-model="ruleForm.pricingConfig.rateValue" :precision="6" :min="0" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></el-form-item>
           <el-form-item v-if="ruleForm.ruleType === 'FIXED_AMOUNT' && ruleForm.pricingMode !== 'GROUPED'" label="固定金额"><el-input-number v-model="ruleForm.pricingConfig.amountValue" :precision="2" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></el-form-item>
           <el-form-item v-if="ruleForm.ruleType === 'FORMULA'" label="公式编码"><el-select v-model="ruleForm.amountFormulaCode" clearable filterable v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']"><el-option v-for="item in formulaOptions" :key="item.formulaCode" :label="`${item.formulaName || item.formulaCode} (${item.formulaCode})`" :value="item.formulaCode" /></el-select></el-form-item>
-          <el-form-item v-if="ruleForm.ruleType === 'FORMULA'" label="手写公式" class="span-2"><el-input v-model="ruleForm.amountFormula" type="textarea" :rows="2" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></el-form-item>
+          <el-form-item v-if="ruleForm.ruleType === 'FORMULA'" label="手写公式" class="span-2"><JsonEditor v-model="ruleForm.amountFormula" lang="javascript" :rows="3" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></el-form-item>
           <el-form-item label="条件逻辑">
             <el-select v-model="ruleForm.conditionLogic" :disabled="ruleForm.pricingMode === 'GROUPED'" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']">
               <el-option v-for="item in dictOptions('cost_rule_condition_logic')" :key="item.value" :label="item.label" :value="item.value" />
@@ -3659,11 +4084,9 @@ onMounted(initialize);
             <span class="condition-group-note">按变量编码填写输入值；保存规则前可先验证条件组、计量值和金额。</span>
           </div>
         </div>
-        <el-input
+        <JsonEditor
           v-model="rulePreviewInputJson"
-          type="textarea"
           :rows="4"
-          spellcheck="false"
           placeholder='例如：{"tradeType":"OUT","quantity":1}'
         />
       </div>
@@ -3725,13 +4148,11 @@ onMounted(initialize);
             />
           </el-form-item>
           <el-form-item label="标准执行表达式" prop="formulaExpr" class="span-2">
-            <el-input
+              <JsonEditor
+              lang="javascript"
               v-model="formulaForm.formulaExpr"
-              type="textarea"
-              :rows="4"
-              maxlength="2000"
-              show-word-limit
-              spellcheck="false"
+              :rows="5"
+              :max-length="2000"
               placeholder="例如：I.quantity * 2.5"
               v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']"
             />
@@ -3753,13 +4174,13 @@ onMounted(initialize);
             试算当前内容
           </el-button>
         </div>
-        <el-input v-model="formulaTestInputJson" type="textarea" :rows="5" spellcheck="false" placeholder='例如：{"quantity":8}' v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" />
+        <JsonEditor v-model="formulaTestInputJson" :rows="5" placeholder='例如：{"quantity":8}' v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" />
         <div v-if="Object.keys(formulaTestResult).length" class="formula-test-result">
           <div class="formula-test-result-header">
             <strong>试算结果</strong>
             <el-tag type="success" size="small">通过</el-tag>
           </div>
-          <pre>{{ JSON.stringify(formulaTestResult, null, 2) }}</pre>
+          <JsonEditor :model-value="formulaTestResult" title="公式试算结果" readonly :toolbar="false" :rows="6" />
         </div>
       </div>
       <template #footer>
@@ -3792,9 +4213,10 @@ onMounted(initialize);
         <el-table-column prop="createTime" label="保存时间" width="160">
           <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="210" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" :icon="View" title="查看版本详情" @click="showFormulaVersion(row)" />
+            <el-button v-if="api().getFormulaVersion && api().getFormula" link type="primary" @click="compareFormulaVersion(row)">比对当前</el-button>
             <el-button link type="warning" :icon="Refresh" title="回退为当前版" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" @click="rollbackFormulaVersion(row)" />
           </template>
         </el-table-column>
@@ -3864,12 +4286,28 @@ onMounted(initialize);
     </el-dialog>
 
     <el-dialog v-model="detailVisible" :title="detailTitle" width="760px">
-      <div class="json-detail"><Warning v-if="detailTitle === '发布检查'" class="detail-icon" /><pre>{{ JSON.stringify(detailJson, null, 2) }}</pre></div>
+      <div class="json-detail"><Warning v-if="detailTitle === '发布检查'" class="detail-icon" /><JsonEditor :model-value="detailJson" :title="detailTitle" readonly :rows="18" /></div>
+    </el-dialog>
+    <el-dialog v-model="comparisonVisible" :title="comparisonTitle" width="92%" destroy-on-close append-to-body>
+      <el-tabs v-model="comparisonActive" class="comparison-tabs">
+        <el-tab-pane v-for="(section, index) in comparisonSections" :key="index" :name="String(index)" :label="section.title" lazy>
+          <JsonDiffViewer :title="section.title" :left-value="section.left" :right-value="section.right" :left-title="comparisonLeftTitle" :right-title="comparisonRightTitle" />
+        </el-tab-pane>
+      </el-tabs>
     </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.log-error { color: var(--el-color-danger); }
+.comparison-tabs { max-height: 75vh; overflow: auto; }
+.cost-lite-workbench,
+.cost-lite-workbench *,
+.cost-lite-workbench *::before,
+.cost-lite-workbench *::after {
+  box-sizing: border-box;
+}
+
 .cost-lite-workbench {
   --line: #d8dee8;
   --line-strong: #b8c2d0;
@@ -3881,11 +4319,12 @@ onMounted(initialize);
   --primary: #2563eb;
   width: 100%;
   min-width: 0;
-  min-height: 760px;
+  min-height: min(760px, 100dvh);
   padding: 14px;
   color: var(--text);
   background: #edf1f5;
   box-sizing: border-box;
+  container: workbench / inline-size;
 }
 
 .workbench-header,
@@ -3907,7 +4346,12 @@ onMounted(initialize);
   align-items: center;
   justify-content: space-between;
   gap: 20px;
+  flex-wrap: wrap;
 }
+
+.header-main > div:first-child { min-width: 0; flex: 1 1 360px; }
+.header-actions { flex-wrap: wrap; margin-left: auto; }
+.header-meta > span { min-width: 0; overflow-wrap: anywhere; }
 
 .header-main h1 {
   margin: 0 0 7px;
@@ -4016,12 +4460,75 @@ onMounted(initialize);
   background: var(--surface-active);
 }
 
+.workspace-toolbar {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .configuration-grid {
-  height: 540px;
   display: grid;
-  grid-template-columns: minmax(230px, 0.8fr) minmax(330px, 1.12fr) minmax(430px, 1.65fr);
+  min-width: 0;
+  gap: 0;
+}
+
+.layout-wide .scene-panel,
+.layout-medium .scene-panel { grid-column: 1; grid-row: 1; }
+.layout-wide .master-panel,
+.layout-medium .master-panel { grid-column: 3; grid-row: 1; }
+.layout-wide .rule-panel { grid-column: 5; grid-row: 1; }
+.layout-medium .rule-panel { grid-column: 1 / -1; grid-row: 3; }
+.scene-resizer { grid-column: 2; grid-row: 1; }
+.master-resizer { grid-column: 4; grid-row: 1; }
+.rows-resizer { grid-column: 1 / -1; grid-row: 2; }
+
+.workspace-resizer {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.workspace-resizer > span {
+  width: 3px;
+  height: 42px;
+  border-radius: 4px;
+  background: var(--line-strong);
+  pointer-events: none;
+}
+
+.workspace-resizer:hover,
+.workspace-resizer:focus-visible { background: #dce8fb; }
+.workspace-resizer:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.workspace-resizer:hover > span,
+.workspace-resizer:focus-visible > span { background: var(--primary); }
+.workspace-resizer-horizontal { cursor: row-resize; }
+.workspace-resizer-horizontal > span { width: 48px; height: 3px; }
+.height-resizer { height: 16px; margin-bottom: 2px; }
+.is-resizing { user-select: none; }
+
+.layout-narrow {
+  display: flex;
+  flex-direction: column;
   gap: 12px;
   margin-bottom: 12px;
+}
+
+.layout-narrow .scene-panel { min-height: 260px; }
+.layout-narrow .master-panel { min-height: 320px; }
+.layout-narrow .rule-panel { min-height: 460px; }
+
+.rule-panel {
+  container: pricing / inline-size;
 }
 
 .work-panel {
@@ -4040,6 +4547,7 @@ onMounted(initialize);
   justify-content: space-between;
   gap: 10px;
   border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
 }
 
 .panel-header-actions {
@@ -4051,6 +4559,51 @@ onMounted(initialize);
 .matrix-safety-note {
   margin: 0 12px 10px;
 }
+
+.fee-pricing-content {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+
+.pricing-tabs :deep(.el-tabs__nav-wrap) { padding: 0 12px; }
+.matrix-summary-toolbar,
+.matrix-summary-heading,
+.matrix-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.matrix-summary-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 14px 12px 10px;
+}
+.matrix-summary-heading { min-width: 0; flex-wrap: wrap; }
+.matrix-summary-actions { flex-wrap: wrap; }
+.matrix-summary-heading span,
+.matrix-summary-note { color: var(--muted); font-size: 12px; }
+.matrix-summary-table { margin: 0 12px; width: calc(100% - 24px); }
+.matrix-summary-table :deep(.el-table__cell) { vertical-align: top; }
+.matrix-summary-table :deep(.cell) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  line-height: 1.6;
+}
+.matrix-summary-cards { display: none; }
+.matrix-summary-empty { display: none; }
+.matrix-summary-note { margin: 8px 12px 14px; }
+.matrix-dialog { max-width: calc(100vw - 24px); }
+.cost-lite-workbench :deep(.matrix-dialog .el-dialog__body) {
+  max-height: 81vh;
+  overflow: auto;
+}
+.cost-lite-workbench :deep(.matrix-dialog .el-dialog__footer) {
+  border-top: 1px solid var(--line);
+}
+.pricing-legacy { margin: 4px 12px 12px; }
+.legacy-add-button { margin-top: 12px; }
 
 .panel-title {
   min-width: 0;
@@ -4072,6 +4625,7 @@ onMounted(initialize);
 .panel-filter {
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
 }
 
 .scene-list,
@@ -4085,11 +4639,11 @@ onMounted(initialize);
 .scene-row,
 .master-row {
   width: 100%;
-  min-height: 68px;
-  padding: 10px 12px;
+  min-height: 106px;
+  padding: 12px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: stretch;
   gap: 8px;
   border: 0;
   border-bottom: 1px solid #e9edf2;
@@ -4120,7 +4674,7 @@ onMounted(initialize);
 
 .scene-row-main,
 .master-row-content {
-  flex: 1;
+  flex: none;
   flex-direction: column;
   gap: 5px;
 }
@@ -4130,9 +4684,9 @@ onMounted(initialize);
 .master-row-content strong,
 .master-row-content small,
 .row-summary {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 
 .scene-row-main small,
@@ -4148,26 +4702,52 @@ onMounted(initialize);
   font-size: 12px;
 }
 
-.scene-row-side {
-  align-items: flex-end;
-  flex-direction: column;
-  gap: 7px;
+.scene-row-side,
+.master-row-footer {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-direction: row;
+  gap: 8px;
 }
 
 .row-actions {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
-.master-row-title {
+.row-actions :deep(.el-button) { min-width: 28px; min-height: 28px; padding: 4px; }
+.row-actions :deep(.el-button + .el-button),
+.header-actions :deep(.el-button + .el-button),
+.panel-actions :deep(.el-button + .el-button),
+.matrix-summary-actions :deep(.el-button + .el-button) { margin-left: 0; }
+
+.master-toolbar {
+  min-height: 48px;
+  padding: 8px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  flex-shrink: 0;
   gap: 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
+}
+.master-toolbar > span { color: var(--muted); font-size: 12px; }
+.master-toolbar .panel-actions { flex-wrap: wrap; gap: 6px; }
+
+.master-row-title {
+  display: block;
 }
 
 .tab-header {
-  padding-bottom: 0;
+  display: block;
+  padding: 0 12px;
 }
 
 .master-tabs {
@@ -4178,6 +4758,8 @@ onMounted(initialize);
 .master-tabs :deep(.el-tabs__header) {
   margin: 0;
 }
+.master-tabs :deep(.el-tabs__item) { height: 50px; padding: 0 8px; }
+.master-tabs :deep(.el-tabs__nav-wrap::after) { height: 0; }
 
 .master-tabs :deep(.el-tabs__content) {
   display: none;
@@ -4241,7 +4823,8 @@ onMounted(initialize);
   min-height: 116px;
   padding: 11px 12px;
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: space-between;
   gap: 10px;
   border-bottom: 1px solid #e9edf2;
@@ -4266,10 +4849,8 @@ onMounted(initialize);
 }
 
 .formula-heading strong {
-  max-width: 150px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .formula-meta {
@@ -4277,6 +4858,8 @@ onMounted(initialize);
   color: var(--muted);
   font-size: 11px;
 }
+
+.formula-meta > span { min-width: 0; overflow-wrap: anywhere; }
 
 .formula-meta span + span::before {
   margin-right: 7px;
@@ -4287,9 +4870,8 @@ onMounted(initialize);
 .formula-business,
 .formula-expression {
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   line-height: 1.5;
 }
 
@@ -4308,6 +4890,8 @@ onMounted(initialize);
   flex: 0 0 auto;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 2px;
 }
 
@@ -4317,12 +4901,15 @@ onMounted(initialize);
   gap: 8px;
   border-bottom: 1px solid var(--line);
   background: var(--surface-soft);
+  flex-shrink: 0;
 }
 
 .fee-context > div:first-child {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
   gap: 8px;
+  overflow-wrap: anywhere;
 }
 
 .fee-context > div:first-child span {
@@ -4334,6 +4921,9 @@ onMounted(initialize);
   min-width: 0;
   flex-wrap: wrap;
 }
+
+.linked-tags :deep(.el-tag) { max-width: 100%; height: auto; min-height: 20px; white-space: normal; }
+.linked-tags :deep(.el-tag__content) { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 
 .rule-row {
   min-height: 112px;
@@ -4420,58 +5010,79 @@ onMounted(initialize);
 }
 
 .result-preview {
-  min-height: 260px;
+  min-height: 360px;
   border: 1px solid var(--line);
-  border-radius: 4px;
-  background: #101828;
+  border-radius: 8px;
+  background: var(--surface);
   overflow: hidden;
+  container-type: inline-size;
 }
 
 .preview-header {
-  min-height: 40px;
+  min-height: 46px;
   padding: 0 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: #f8fafc;
-  border-bottom: 1px solid #344054;
+  gap: 8px;
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
 }
 
 .batch-result-summary {
-  padding: 9px 12px 0;
-  color: #f8fafc;
-  border-bottom: 1px solid #344054;
+  padding: 10px 12px;
+  color: var(--text);
+  background: var(--surface-soft);
+  border-bottom: 1px solid var(--line);
 }
 
 .batch-result-summary-header,
 .batch-result-row {
   display: grid;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .batch-result-summary-header {
-  grid-template-columns: 1fr auto;
-  margin-bottom: 7px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-bottom: 8px;
   font-size: 12px;
-  color: #98a2b3;
+  color: var(--muted);
 }
 
 .batch-result-summary-header strong {
-  color: #f8fafc;
+  color: var(--text);
   font-size: 14px;
 }
 
 .batch-result-list {
-  max-height: 132px;
+  max-height: 148px;
   overflow: auto;
 }
 
 .batch-result-row {
-  grid-template-columns: minmax(110px, 0.8fr) auto minmax(120px, 1.5fr) auto;
-  min-height: 32px;
-  border-top: 1px solid rgba(52, 64, 84, 0.75);
+  grid-template-columns: minmax(80px, 0.8fr) auto minmax(110px, 1.5fr) auto;
+  width: 100%;
+  min-height: 36px;
+  padding: 5px 6px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
   font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.batch-result-row:hover,
+.batch-result-row.is-active {
+  background: var(--surface-active);
+}
+
+.batch-result-row:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .batch-result-biz-no,
@@ -4482,15 +5093,72 @@ onMounted(initialize);
 }
 
 .batch-result-fees {
-  color: #d0d5dd;
+  color: var(--muted);
+}
+
+.batch-result-fees.is-error {
+  color: #b42318;
 }
 
 .batch-result-amount {
-  color: #84ca9c;
+  color: #15803d;
   text-align: right;
 }
 
-.result-preview pre,
+.single-result-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.single-result-summary strong {
+  margin-left: auto;
+  color: var(--text);
+  font-size: 16px;
+}
+
+.result-preview-error {
+  margin: 10px 12px 0;
+  width: auto;
+}
+
+.result-preview-tabs {
+  min-width: 0;
+  padding: 0 12px 12px;
+}
+
+.result-preview-tabs :deep(.el-tabs__header) {
+  margin-bottom: 10px;
+}
+
+.result-preview-tabs :deep(.el-tabs__content) {
+  min-width: 0;
+}
+
+.result-preview-description {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@container (max-width: 440px) {
+  .batch-result-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .batch-result-fees {
+    grid-column: 1;
+  }
+  .batch-result-amount {
+    grid-column: 2;
+  }
+}
+
 .json-detail pre {
   margin: 0;
   padding: 12px;
@@ -4500,11 +5168,6 @@ onMounted(initialize);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.result-preview pre {
-  max-height: 260px;
-  color: #d0d5dd;
 }
 
 .runtime-table-toolbar {
@@ -4522,6 +5185,9 @@ onMounted(initialize);
 .runtime-band .el-pagination {
   margin-top: 10px;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  white-space: normal;
 }
 
 .fee-variable-config {
@@ -4809,37 +5475,15 @@ onMounted(initialize);
   color: #d97706;
 }
 
-@media (max-width: 1280px) {
-  .configuration-grid {
-    grid-template-columns: minmax(220px, 0.8fr) minmax(300px, 1.05fr) minmax(390px, 1.5fr);
-  }
+.workbench-narrow .header-main { align-items: flex-start; flex-direction: column; }
+.workbench-narrow .header-main > div:first-child { flex: none; }
+.workbench-narrow .header-actions { width: 100%; margin-left: 0; }
+
+@container workbench (max-width: 900px) {
+  .simulation-layout { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 900px) {
-  .cost-lite-workbench {
-    min-width: 0;
-    padding: 8px;
-  }
-
-  .header-main,
-  .header-actions {
-    align-items: flex-start;
-  }
-
-  .header-main,
-  .configuration-grid,
-  .simulation-layout {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .configuration-grid {
-    height: auto;
-  }
-
-  .work-panel {
-    min-height: 420px;
-  }
 
   .dialog-grid {
     grid-template-columns: 1fr;
@@ -4890,5 +5534,45 @@ onMounted(initialize);
   .simulation-actions .el-button:last-child {
     grid-column: 1 / -1;
   }
+}
+
+@container pricing (max-width: 640px) {
+  .matrix-summary-table { display: none; }
+
+  .matrix-summary-cards {
+    display: grid;
+    gap: 0;
+    margin: 0 12px;
+    border-top: 1px solid var(--line);
+  }
+
+  .matrix-summary-card {
+    min-width: 0;
+    padding: 10px 0;
+    display: grid;
+    gap: 7px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .matrix-summary-card-condition {
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .matrix-summary-card-details {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .matrix-summary-card-details > span { min-width: 0; overflow-wrap: anywhere; }
+  .matrix-summary-card-details :deep(.el-tag) { flex-shrink: 0; }
+  .matrix-summary-empty { display: flex; }
 }
 </style>

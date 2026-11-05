@@ -31,8 +31,8 @@
     <el-date-picker
       v-else-if="isDateOnly && isBetweenOperator"
       :model-value="dateRangeValue"
-      type="daterange"
-      value-format="YYYY-MM-DD"
+      :type="isMonth ? 'monthrange' : 'daterange'"
+      :value-format="isMonth ? 'YYYY-MM' : 'YYYY-MM-DD'"
       start-placeholder="起始日期"
       end-placeholder="截止日期"
       @update:model-value="handleDateRangeChange"
@@ -94,9 +94,9 @@
     <el-date-picker
       v-else-if="isDateOnly"
       :model-value="modelValue || ''"
-      type="date"
-      value-format="YYYY-MM-DD"
-      placeholder="请选择日期"
+      :type="isMonth ? 'month' : 'date'"
+      :value-format="isMonth ? 'YYYY-MM' : 'YYYY-MM-DD'"
+      :placeholder="isMonth ? '请选择月份' : '请选择日期'"
       @update:model-value="emit('update:modelValue', $event)"
     />
     <el-date-picker
@@ -148,6 +148,7 @@ import {
   DATETIME_DATA_TYPES,
   NUMERIC_DATA_TYPES,
   TIME_DATA_TYPES,
+  normalizedOptionSourceType,
 } from "./operatorPolicy.js";
 
 interface Props {
@@ -177,17 +178,18 @@ const normalizedOperator = computed(() => String(props.operatorCode || "").toUpp
 const normalizedDataType = computed(() => String(
   props.variableMeta?.dataType || props.variableMeta?.variableType || "",
 ).toUpperCase());
-const isMultiValueOperator = computed(() => ["IN", "NOT_IN"].includes(normalizedOperator.value));
+const isMultiValueOperator = computed(() => ["IN", "NOT_IN", "CONTAINS_ANY", "CONTAINS_ALL"].includes(normalizedOperator.value));
 const isBetweenOperator = computed(() => normalizedOperator.value === "BETWEEN");
 const isExpressionOperator = computed(() => normalizedOperator.value === "EXPR");
 const requiresValue = computed(() => !["IS_NULL", "IS_NOT_NULL"].includes(normalizedOperator.value));
 const isNumber = computed(() => NUMERIC_DATA_TYPES.has(normalizedDataType.value));
 const isDateOnly = computed(() => DATE_ONLY_DATA_TYPES.has(normalizedDataType.value));
+const isMonth = computed(() => ["YEAR_MONTH", "MONTH"].includes(normalizedDataType.value));
 const isDateTime = computed(() => DATETIME_DATA_TYPES.has(normalizedDataType.value));
 const isTimeOnly = computed(() => TIME_DATA_TYPES.has(normalizedDataType.value));
 const isDate = computed(() => isDateOnly.value || isDateTime.value || isTimeOnly.value);
 const isBoolean = computed(() => ["BOOLEAN", "BOOL"].includes(normalizedDataType.value));
-const optionSourceType = computed(() => String(props.variableMeta?.optionSourceType || "").toUpperCase());
+const optionSourceType = computed(() => normalizedOptionSourceType(props.variableMeta));
 const usesOptionSelect = computed(() => Boolean(
   !isDate.value && (props.variableMeta?.dictType
     || props.options?.length
@@ -266,7 +268,7 @@ const editorHint = computed(() => {
   if (isDateTime.value && isBetweenOperator.value) return "日期时间区间保留到秒，保存为“起始时间,截止时间”。";
   if (isTimeOnly.value && isBetweenOperator.value) return "时刻区间保留到秒，跨日语义仍需母体执行链明确。";
   if (isDateTime.value) return "日期时间保留到秒，支持等于、比较和闭区间；运行链按类型比较，不按数字解析。";
-  if (isTimeOnly.value) return "时刻保留到秒；起始时刻大于截止时刻表示跨午夜，起止相等只命中该时刻。";
+  if (isTimeOnly.value) return "时刻保留到秒；起始时刻晚于截止时刻时按跨午夜区间匹配，起止相同表示仅匹配该时刻。";
   if (isDateOnly.value) return "日期变量使用自然日选择器。";
   if (isBoolean.value) return "布尔变量使用是/否下拉。";
   return isMultiValueOperator.value ? "多个文本值请用英文逗号分隔。" : "文本变量按普通输入处理。";

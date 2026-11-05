@@ -9,3 +9,5 @@
 !.env.example
 .idea/
 .vscode/
+tools/fixtures/sgmtgs-equipment-2026-draft.json
+tools/fixtures/sgmtgs-equipment-dictionaries-mysql.sql

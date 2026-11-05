@@ -6,7 +6,7 @@
 
 Jar 连接目标库中按 `Mysql/sql/cost-lite-schema.sql` 或 `Oracle/sql/cost-lite-schema.sql` 初始化的同名 `cost_*` 表，字段与母体实体保持一致，并只读取轻量 SQL 同步初始化的 `sys_dict_type`、`sys_dict_data` 两张字典表；不要求目标系统迁移母体源码、其他 `sys_*` 表或无关业务表。前端只通过宿主接口读取字典，不直接连接数据库。
 
-工作台采用单一简化模式，包含：
+工作台以费目下的“动态费率表”和“金额公式”为日常入口，高级兼容区保留复杂历史规则供专业维护。主要功能包括：
 
 - 场景新增、编辑、版本和生效状态维护。
 - 场景下费目维护。
@@ -180,3 +180,16 @@ pnpm build
 ## 11. 卸载
 
 删除菜单、页面包装组件和 `src/vendor/cost-lite-ui` 即可撤下前端。后端 Starter、计费运行服务和历史计费数据不受影响。
+
+## 12. 本地开发预览
+
+仓库内 dev/ 目录提供可复现的本地宿主，用于查看工作台并直连本地轻量后端。Node.js 18+ 和依赖安装后，在 Front/ 执行：
+
+```powershell
+npm install
+npm run dev
+```
+
+页面地址为 http://127.0.0.1:5173；默认代理 http://127.0.0.1:18080，可通过 COST_LITE_BACKEND 指定其他本机服务。可附加 sceneId/sceneCode 指定场景，并用 feeId/feeCode 直接定位费目，例如 ?sceneId=3&feeCode=CARGO_RATE。工作台新建、试算和发布会写入所连接的数据库。
+
+前端测试和生产构建分别执行 npm test、npm run build。矩阵通过 GET /cost/rule/batch 获取费目完整规则及指纹，以 POST /cost/rule/batch-save 原子保存并拒绝过期草稿；上线需同时部署包含该接口的后端核心。

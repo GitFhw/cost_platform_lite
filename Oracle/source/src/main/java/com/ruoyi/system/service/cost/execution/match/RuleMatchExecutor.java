@@ -6,6 +6,7 @@ import com.ruoyi.system.service.cost.execution.model.ConditionMatchResult;
 import com.ruoyi.system.service.cost.execution.model.RuleMatchResult;
 import com.ruoyi.system.service.cost.execution.node.PricingSupport;
 import com.ruoyi.system.service.cost.execution.CostConditionValueSupport;
+import com.ruoyi.system.service.cost.execution.CostFeePrerequisiteSupport;
 import com.ruoyi.system.service.impl.cost.CostRunServiceImpl;
 import org.springframework.stereotype.Component;
 
@@ -23,11 +24,36 @@ public class RuleMatchExecutor {
                                      Map<String, CostRunServiceImpl.RuntimeVariable> variableMap,
                                      boolean includeExplain,
                                      PricingSupport support) {
+        return matchRule(rules, variableValues, baseContext, variableMap, includeExplain, support, Collections.emptyMap());
+    }
+
+    public RuleMatchResult matchRule(List<CostRunServiceImpl.RuntimeRule> rules,
+                                     Map<String, Object> variableValues,
+                                     Map<String, Object> baseContext,
+                                     Map<String, CostRunServiceImpl.RuntimeVariable> variableMap,
+                                     boolean includeExplain, PricingSupport support,
+                                     Map<String, Object> calculatedFees) {
         Map<String, Object> conditionContext = support.mergeContext(baseContext, variableValues, Collections.emptyMap());
         RuleMatchResult fallbackResult = includeExplain ? new RuleMatchResult() : null;
         for (CostRunServiceImpl.RuntimeRule rule : rules) {
             List<Map<String, Object>> conditionExplain = new ArrayList<>();
             ConditionMatchResult conditionMatchResult = matchConditions(rule, variableValues, conditionContext, conditionExplain, variableMap, support);
+            List<String> prerequisites = CostFeePrerequisiteSupport.feeCodes(rule.pricingConfig);
+            if (!prerequisites.isEmpty()) {
+                boolean pass = CostFeePrerequisiteSupport.matches(rule.pricingConfig, calculatedFees);
+                LinkedHashMap<String, Object> item = new LinkedHashMap<>();
+                item.put("displayName", "前置费目命中校验");
+                item.put("operatorCode", CostFeePrerequisiteSupport.mode(rule.pricingConfig));
+                item.put("compareValue", prerequisites);
+                item.put("leftValue", calculatedFees == null ? Collections.emptyList() : new ArrayList<>(calculatedFees.keySet()));
+                item.put("pass", pass);
+                item.put("systemCheck", true);
+                conditionExplain.add(item);
+                if (!pass) {
+                    conditionMatchResult.matched = false;
+                    conditionMatchResult.matchedGroupNo = null;
+                }
+            }
             if (conditionMatchResult.matched && !matchQuantityInputPresence(rule, baseContext, variableMap, conditionExplain)) {
                 conditionMatchResult.matched = false;
                 conditionMatchResult.matchedGroupNo = null;

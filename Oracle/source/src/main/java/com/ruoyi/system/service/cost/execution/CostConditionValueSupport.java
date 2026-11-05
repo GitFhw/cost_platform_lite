@@ -89,7 +89,8 @@ public final class CostConditionValueSupport {
     }
 
     public static boolean isTemporalDataType(String dataType) {
-        return DATE_TYPES.contains(normalized(dataType));
+        String type = normalized(dataType);
+        return DATE_TYPES.contains(type);
     }
 
     public static boolean isNumericDataType(String dataType) {
@@ -111,7 +112,7 @@ public final class CostConditionValueSupport {
         }
         switch (kind) {
             case OPTION:
-                return Arrays.asList("EQ", "NE", "IN", "NOT_IN").contains(operator);
+                return Arrays.asList("EQ", "NE", "IN", "NOT_IN", "CONTAINS_ANY", "CONTAINS_ALL").contains(operator);
             case BOOLEAN:
                 return Arrays.asList("EQ", "NE").contains(operator);
             case NUMBER:
@@ -119,7 +120,7 @@ public final class CostConditionValueSupport {
             case TEMPORAL:
                 return Arrays.asList("EQ", "NE", "GT", "GE", "LT", "LE", "BETWEEN").contains(operator);
             case TEXT:
-                return Arrays.asList("EQ", "NE", "IN", "NOT_IN").contains(operator);
+                return Arrays.asList("EQ", "NE", "IN", "NOT_IN", "CONTAINS_ANY", "CONTAINS_ALL").contains(operator);
             case JSON:
                 return false;
             default:
@@ -130,7 +131,7 @@ public final class CostConditionValueSupport {
     public static String allowedOperators(ValueKind kind) {
         switch (kind) {
             case OPTION:
-                return "EQ,NE,IN,NOT_IN,IS_NULL,IS_NOT_NULL";
+                return "EQ,NE,IN,NOT_IN,CONTAINS_ANY,CONTAINS_ALL,IS_NULL,IS_NOT_NULL";
             case BOOLEAN:
                 return "EQ,NE,IS_NULL,IS_NOT_NULL";
             case NUMBER:
@@ -138,7 +139,7 @@ public final class CostConditionValueSupport {
             case TEMPORAL:
                 return "EQ,NE,GT,GE,LT,LE,BETWEEN,IS_NULL,IS_NOT_NULL";
             case TEXT:
-                return "EQ,NE,IN,NOT_IN,IS_NULL,IS_NOT_NULL";
+                return "EQ,NE,IN,NOT_IN,CONTAINS_ANY,CONTAINS_ALL,IS_NULL,IS_NOT_NULL";
             case JSON:
                 return "IS_NULL,IS_NOT_NULL,EXPR";
             default:
@@ -167,7 +168,7 @@ public final class CostConditionValueSupport {
         if ("EXPR".equals(operator)) {
             return isNotBlank(compareValue);
         }
-        if (!Arrays.asList("IN", "NOT_IN", "BETWEEN").contains(operator) && values.size() != 1) {
+        if (!Arrays.asList("IN", "NOT_IN", "BETWEEN", "CONTAINS_ANY", "CONTAINS_ALL").contains(operator) && values.size() != 1) {
             return false;
         }
         if ("BETWEEN".equals(operator) && values.size() != 2) {
@@ -225,6 +226,20 @@ public final class CostConditionValueSupport {
         if (values.isEmpty()) {
             return false;
         }
+        if ("CONTAINS_ANY".equals(operator) || "CONTAINS_ALL".equals(operator)) {
+            if (kind != ValueKind.OPTION && kind != ValueKind.TEXT) return false;
+            java.util.LinkedHashSet<String> actual = new java.util.LinkedHashSet<>();
+            if (leftValue instanceof java.util.Collection) {
+                for (Object item : (java.util.Collection<?>) leftValue) {
+                    if (item instanceof String) actual.add(((String) item).trim());
+                }
+            } else if (leftValue instanceof String) {
+                actual.addAll(splitValues((String) leftValue));
+            } else return false;
+            // 完整项目匹配，避免把“不攒垛”误认为“攒垛”。
+            return "CONTAINS_ALL".equals(operator)
+                    ? actual.containsAll(values) : values.stream().anyMatch(actual::contains);
+        }
         if ("IN".equals(operator) || "NOT_IN".equals(operator)) {
             boolean contains = false;
             for (String value : values) {
@@ -271,7 +286,7 @@ public final class CostConditionValueSupport {
     /**
      * 保留区间边界重复值；例如 22:00:00,22:00:00 表示只命中该时刻。
      */
-    private static List<String> splitComparisonValues(String value) {
+    public static List<String> splitComparisonValues(String value) {
         if (value == null) {
             return Collections.emptyList();
         }

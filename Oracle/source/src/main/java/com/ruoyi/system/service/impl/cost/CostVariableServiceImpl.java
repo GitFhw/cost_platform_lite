@@ -1032,7 +1032,7 @@ public class CostVariableServiceImpl implements ICostVariableService {
         }
         variable.setOptionSourceType(optionSourceType.toUpperCase(Locale.ROOT));
         variable.setOptionSourceCode(StringUtils.trim(variable.getOptionSourceCode()));
-        variable.setOptionConfigJson(StringUtils.trim(variable.getOptionConfigJson()));
+        variable.setOptionConfigJson(CostJsonConfigSupport.normalizeOptional(variable.getOptionConfigJson(), "选项配置JSON"));
         if ("PLATFORM_DICT".equals(variable.getOptionSourceType())
                 && StringUtils.isEmpty(variable.getOptionSourceCode())) {
             variable.setOptionSourceCode(StringUtils.trim(variable.getDictType()));
@@ -1079,6 +1079,14 @@ public class CostVariableServiceImpl implements ICostVariableService {
     private void normalizeVariableSourceFields(CostVariable variable) {
         variable.setSourceType(StringUtils.defaultIfEmpty(StringUtils.trim(variable.getSourceType()), "INPUT"));
         variableSourceHandlerChain.normalize(variable);
+        variable.setQueryConfigJson(CostJsonConfigSupport.normalizeOptional(variable.getQueryConfigJson(), "查询参数配置JSON"));
+        variable.setRequestHeadersJson(CostJsonConfigSupport.normalizeOptional(variable.getRequestHeadersJson(), "请求头配置JSON"));
+        variable.setBodyTemplateJson(CostJsonConfigSupport.normalizeOptional(variable.getBodyTemplateJson(), "请求体模板JSON"));
+        variable.setAuthConfigJson(CostJsonConfigSupport.normalizeOptional(variable.getAuthConfigJson(), "鉴权配置JSON"));
+        variable.setResponseConfigJson(CostJsonConfigSupport.normalizeOptional(variable.getResponseConfigJson(), "响应提取配置JSON"));
+        variable.setMappingConfigJson(CostJsonConfigSupport.normalizeOptional(variable.getMappingConfigJson(), "字段映射配置JSON"));
+        variable.setPageConfigJson(CostJsonConfigSupport.normalizeOptional(variable.getPageConfigJson(), "分页策略配置JSON"));
+        variable.setAdapterConfigJson(CostJsonConfigSupport.normalizeOptional(variable.getAdapterConfigJson(), "适配器配置JSON"));
     }
 
     private RemoteVariableConfig resolveRemoteVariableConfig(Map<String, Object> request, CostVariable variable) {

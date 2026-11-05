@@ -98,7 +98,7 @@ public class CostLiteOracleSqlInterceptor implements Interceptor {
     }
 
     /**
-     * Oracle 不支持 MySQL 的多行 VALUES 写法，改写成 INSERT ALL。
+     * 每行单独 INSERT，确保 Oracle 12c identity 在各行分别生成主键。
      */
     private static String rewriteMultiRowInsert(String sql) {
         int statementStart = skipWhitespaceAndComments(sql, 0);
@@ -155,20 +155,17 @@ public class CostLiteOracleSqlInterceptor implements Interceptor {
 
         StringBuilder converted = new StringBuilder(sql.length() + tuples.size() * 32);
         converted.append(sql, 0, statementStart);
-        converted.append("INSERT ALL");
+        converted.append("BEGIN");
         String columns = sql.substring(columnsStart, columnsEnd + 1).trim();
         for (String tuple : tuples) {
-            converted.append(" INTO ")
+            converted.append(" INSERT INTO ")
                     .append(tableName)
                     .append(' ')
                     .append(columns)
                     .append(" VALUES ")
-                    .append(tuple);
+                    .append(tuple).append(';');
         }
-        converted.append(" SELECT 1 FROM DUAL");
-        if (tail.endsWith(";")) {
-            converted.append(';');
-        }
+        converted.append(" END;");
         return converted.toString();
     }
 

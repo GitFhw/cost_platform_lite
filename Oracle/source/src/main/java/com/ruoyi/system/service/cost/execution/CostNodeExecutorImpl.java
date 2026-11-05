@@ -58,7 +58,7 @@ public class CostNodeExecutorImpl implements CostNodeExecutor {
                     baseContext,
                     snapshot.variablesByCode,
                     includeExplain,
-                    pricingSupport);
+                    pricingSupport, feeResultContext);
             if (matchResult == null || matchResult.rule == null) {
                 if (includeExplain) {
                     result.skippedFeeExplains.put(fee.feeCode,
@@ -86,8 +86,11 @@ public class CostNodeExecutorImpl implements CostNodeExecutor {
         resultView.put("feeResults", feeResults.stream().map(FeeExecutionResult::toView).collect(java.util.stream.Collectors.toList()));
 
         LinkedHashMap<String, Object> explainView = new LinkedHashMap<>();
-        explainView.put("timeline", timeline);
-        explainView.put("matchedFees", feeResults.stream().map(FeeExecutionResult::toExplainView).collect(java.util.stream.Collectors.toList()));
+        if (includeExplain) {
+            explainView.put("timeline", timeline);
+            explainView.put("matchedFees", feeResults.stream().map(FeeExecutionResult::toExplainView).collect(java.util.stream.Collectors.toList()));
+            explainView.put("skippedFees", new ArrayList<>(result.skippedFeeExplains.values()));
+        }
 
         result.variableView = variableValues;
         executionAggregationChain.apply(new ExecutionAggregationContext(feeResults, resultView));

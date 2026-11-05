@@ -62,8 +62,6 @@ cost:
       validation-enabled: ${COST_LITE_DICTIONARY_VALIDATION_ENABLED:true}
       allow-unconfigured-types: ${COST_LITE_DICTIONARY_ALLOW_UNCONFIGURED_TYPES:true}
       # 字典编码不一致时只需在外部 application.yml 覆盖下面两个映射。
-      type-mappings: {}
-      value-mappings: {}
 
 logging:
   level:

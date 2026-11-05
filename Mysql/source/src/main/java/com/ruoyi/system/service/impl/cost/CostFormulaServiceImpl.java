@@ -259,6 +259,8 @@ public class CostFormulaServiceImpl implements ICostFormulaService {
         formula.setBusinessFormula(StringUtils.defaultString(formula.getBusinessFormula()));
         formula.setNamespaceScope(normalizeNamespaceScope(formula.getNamespaceScope()));
         expressionService.validateExpression(formula.getFormulaExpr(), formula.getNamespaceScope());
+        formula.setTestCaseJson(CostJsonConfigSupport.normalizeOptional(formula.getTestCaseJson(), "公式测试样例JSON"));
+        formula.setSampleResultJson(CostJsonConfigSupport.normalizeOptional(formula.getSampleResultJson(), "公式测试结果JSON"));
         validateTestCaseJson(formula.getTestCaseJson());
         normalizeWorkbenchConfig(formula);
     }
@@ -398,6 +400,7 @@ public class CostFormulaServiceImpl implements ICostFormulaService {
             }
             LinkedHashMap<String, Object> wrapped = new LinkedHashMap<>();
             wrapped.put("I", raw);
+            wrapped.put("V", raw);
             return wrapped;
         } catch (Exception e) {
             throw new ServiceException("公式测试输入必须是 JSON 对象");

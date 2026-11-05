@@ -7,6 +7,7 @@ import com.ruoyi.lite.web.CostLiteControllerSupport;
 import com.ruoyi.lite.web.CostLiteTableSupport;
 import com.ruoyi.system.domain.cost.CostRule;
 import com.ruoyi.system.domain.cost.bo.CostRuleCopyBo;
+import com.ruoyi.system.domain.cost.bo.CostRuleBatchSaveBo;
 import com.ruoyi.system.domain.cost.bo.CostRuleSaveBo;
 import com.ruoyi.system.domain.cost.bo.CostRuleTierPreviewBo;
 import com.ruoyi.system.service.cost.ICostRuleService;
@@ -44,6 +45,16 @@ public class CostLiteRuleController extends CostLiteControllerSupport {
     @GetMapping("/stats")
     public AjaxResult stats(CostRule query) {
         return success(ruleService.selectRuleStats(query));
+    }
+
+    @GetMapping("/batch")
+    public AjaxResult batch(@RequestParam("sceneId") Long sceneId, @RequestParam("feeId") Long feeId) {
+        return success(ruleService.selectRuleBatch(sceneId, feeId));
+    }
+
+    @PostMapping("/batch-save")
+    public AjaxResult batchSave(@Valid @RequestBody CostRuleBatchSaveBo request) {
+        return success(ruleService.saveRuleBatch(request));
     }
 
     @GetMapping("/governance/{ruleId}")

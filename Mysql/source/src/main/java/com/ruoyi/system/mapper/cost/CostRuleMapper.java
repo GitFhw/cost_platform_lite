@@ -6,6 +6,9 @@ import com.ruoyi.system.domain.cost.CostRuleCondition;
 import com.ruoyi.system.domain.cost.CostRuleTier;
 import com.ruoyi.system.domain.vo.CostRuleGovernanceCheckVo;
 
+import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Select;
+
 import java.util.List;
 import java.util.Map;
 
@@ -15,6 +18,11 @@ import java.util.Map;
  * @author HwFan
  */
 public interface CostRuleMapper extends BaseMapper<CostRule> {
+    /** 费用锁取得后重新读取，避免 MyBatis 会话缓存返回锁前归属。 */
+    @Select("SELECT * FROM cost_rule WHERE rule_id = #{ruleId} FOR UPDATE")
+    @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
+    CostRule selectFreshById(Long ruleId);
+
     /**
      * 查询规则列表
      */

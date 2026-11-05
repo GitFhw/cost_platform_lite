@@ -9,6 +9,7 @@ import com.ruoyi.system.domain.vo.CostFeeResultRefVo;
 import com.ruoyi.system.domain.vo.CostFeeRuleSummaryVo;
 import com.ruoyi.system.domain.vo.CostFeeVariableContractVo;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
 import java.util.Map;
@@ -19,6 +20,10 @@ import java.util.Map;
  * @author HwFan
  */
 public interface CostFeeMapper extends BaseMapper<CostFeeItem> {
+    /** Serialize workbench edits and legacy CRUD against the same fee. */
+    @Select("select fee_id from cost_fee_item where fee_id = #{feeId} for update")
+    Long selectFeeIdForUpdate(@Param("feeId") Long feeId);
+
     /**
      * 查询费用列表
      *

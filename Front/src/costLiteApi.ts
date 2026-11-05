@@ -22,6 +22,21 @@ export interface CostLiteOptionPage extends CostLitePage<CostLiteDictionaryOptio
   hasOptionSnapshot?: boolean;
 }
 
+export interface CostLiteRuleBatch {
+  sceneId: number | string;
+  feeId: number | string;
+  rules: CostLiteRecord[];
+  fingerprint: string;
+}
+
+export interface CostLiteRuleBatchSave {
+  sceneId: number | string;
+  feeId: number | string;
+  rules: CostLiteRecord[];
+  deleteRuleIds?: Array<number | string>;
+  expectedFingerprint?: string;
+}
+
 export interface CostLiteRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
   url: string;
@@ -78,6 +93,8 @@ export interface CostLiteApi {
   listRules(sceneId: number | string, feeId: number | string, params?: CostLiteRecord): Promise<CostLitePage>;
   getRule(ruleId: number | string): Promise<CostLiteRecord>;
   getRuleGovernance?(ruleId: number | string): Promise<CostLiteRecord>;
+  getRulesBatch?(sceneId: number | string, feeId: number | string): Promise<CostLiteRuleBatch>;
+  saveRulesBatch?(data: CostLiteRuleBatchSave): Promise<CostLiteRuleBatch>;
   createRule(data: CostLiteRecord): Promise<unknown>;
   copyRule?(data: CostLiteRecord): Promise<unknown>;
   updateRule(data: CostLiteRecord): Promise<unknown>;
@@ -323,6 +340,12 @@ export function createCostLiteApi(
     ),
     getRule: (ruleId) => getRecord(`/rule/${ruleId}`),
     getRuleGovernance: (ruleId) => getRecord(`/rule/governance/${ruleId}`),
+    getRulesBatch: async (sceneId, feeId) => recordOf(await request(
+      "GET", "/rule/batch", { sceneId, feeId },
+    )) as CostLiteRuleBatch,
+    saveRulesBatch: async (data) => recordOf(await request(
+      "POST", "/rule/batch-save", undefined, data,
+    )) as CostLiteRuleBatch,
     createRule: (data) => send("POST", "/rule", data),
     copyRule: (data) => send("POST", "/rule/copy", data),
     updateRule: (data) => send("PUT", "/rule", data),

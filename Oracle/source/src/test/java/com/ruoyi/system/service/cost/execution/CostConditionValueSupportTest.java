@@ -9,6 +9,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CostConditionValueSupportTest {
     @Test
+    void contentMembershipUsesWholeCommaDelimitedProjects() {
+        for (Object content : java.util.List.of("装车， 攒垛，抓车", "装车,攒垛,抓车", java.util.List.of("装车", "攒垛", "抓车"))) {
+            assertTrue(CostConditionValueSupport.matches(content, "攒垛", "CONTAINS_ANY", "STRING", "DICT", "INPUT", "PLATFORM_DICT", "content"));
+            assertTrue(CostConditionValueSupport.matches(content, "攒垛,装车", "CONTAINS_ALL", "STRING", "DICT", "INPUT", "PLATFORM_DICT", "content"));
+        }
+        for (String content : java.util.List.of("装车，抓车", "不攒垛，装车", "攒垛作业", "")) {
+            assertFalse(CostConditionValueSupport.matches(content, "攒垛", "CONTAINS_ANY", "STRING", "DICT", "INPUT", "PLATFORM_DICT", "content"));
+        }
+        assertFalse(CostConditionValueSupport.matches("攒垛", "攒垛,装车", "CONTAINS_ALL", "STRING", "TEXT", "INPUT", "NONE", null));
+        assertFalse(CostConditionValueSupport.matches("装车，攒垛", "攒垛", "IN", "STRING", "DICT", "INPUT", "PLATFORM_DICT", "content"));
+    }
+
+    @Test
     void numericComparisonUsesValueSemanticsNotStringFormatting() {
         assertTrue(CostConditionValueSupport.matches(new BigDecimal("1.00"), "1", "EQ", "NUMBER",
                 "NUMBER", "INPUT", "NONE", null));

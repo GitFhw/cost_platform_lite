@@ -456,6 +456,9 @@ CREATE TABLE cost_simulation_record (
   bill_month                 VARCHAR2(16 CHAR)     DEFAULT NULL NOT NULL,
   simulation_no              VARCHAR2(64 CHAR)     not null,
   input_json                 CLOB            not null,
+  fee_scope                  VARCHAR2(20 CHAR)      DEFAULT NULL,
+  fee_name                   VARCHAR2(2000 CHAR)    DEFAULT NULL,
+  duration_ms                NUMBER(19)              DEFAULT NULL,
   variable_json              CLOB            default null,
   explain_json               CLOB            default null,
   result_json                CLOB            default null,
@@ -595,7 +598,7 @@ END;
 /
 
 BEGIN
-  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_variable_scene_formula ON cost_variable (scene_id, formula_code)';
+  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_var_scene_formula ON cost_variable (scene_id, formula_code)';
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLCODE != -955 THEN
@@ -645,7 +648,7 @@ END;
 /
 
 BEGIN
-  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_rule_scene_status_priority ON cost_rule (scene_id, status, priority)';
+  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_rule_scene_stat_pri ON cost_rule (scene_id, status, priority)';
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLCODE != -955 THEN
@@ -725,7 +728,7 @@ END;
 /
 
 BEGIN
-  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_formula_version_formula ON cost_formula_version (formula_id, create_time)';
+  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_formula_ver_formula ON cost_formula_version (formula_id, create_time)';
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLCODE != -955 THEN
@@ -963,6 +966,8 @@ USING (
   UNION ALL SELECT 3, '布尔', 'BOOLEAN', 'cost_variable_data_type', 'warning', 'N', '布尔数据' FROM dual
   UNION ALL SELECT 4, '日期', 'DATE', 'cost_variable_data_type', 'info', 'N', '日期数据' FROM dual
   UNION ALL SELECT 5, 'JSON', 'JSON', 'cost_variable_data_type', 'default', 'N', 'JSON 数据' FROM dual
+  UNION ALL SELECT 6, '日期时间', 'DATETIME', 'cost_variable_data_type', 'info', 'N', '保留到秒的日期时间' FROM dual
+  UNION ALL SELECT 7, '每日时刻', 'TIME_OF_DAY', 'cost_variable_data_type', 'info', 'N', '每日时刻，支持跨午夜时段条件' FROM dual
   UNION ALL SELECT 1, '无鉴权', 'NONE', 'cost_variable_auth_type', 'info', 'Y', '无需鉴权' FROM dual
   UNION ALL SELECT 2, 'Basic', 'BASIC', 'cost_variable_auth_type', 'primary', 'N', 'Basic 鉴权' FROM dual
   UNION ALL SELECT 3, 'Bearer Token', 'BEARER', 'cost_variable_auth_type', 'success', 'N', 'Bearer Token 鉴权' FROM dual

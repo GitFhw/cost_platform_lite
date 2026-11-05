@@ -4,9 +4,12 @@ import test from "node:test";
 import {
   MATRIX_WILDCARD_VALUE,
   createEmptyMatrixRow,
+  compareMatrixExecutionOrder,
   isMatrixCompatibleRule,
+  matrixConditionSummary,
   matrixColumnsFromVariables,
   matrixRowToRulePayload,
+  matrixVariableExclusionReason,
   ruleToMatrixRow,
   isStrictFiniteDecimal,
   validateMatrixRows,
@@ -73,11 +76,11 @@ const fixedRule = {
   ],
 };
 
-test("matrix columns follow configured fee variables and exclude master/date/tier dimensions", () => {
+test("matrix columns include scalar dates and numeric tier roles while protecting remote master dimensions", () => {
   const columns = matrixColumnsFromVariables(variables);
-  assert.deepEqual(columns.map((item) => item.variableCode), ["tradeType"]);
-  assert.equal(columns[0].matrixType, "option");
-  assert.deepEqual(columns[0].operators.map((item) => item.value), ["EQ", "IN"]);
+  assert.deepEqual(columns.map((item) => item.variableCode), ["quantity", "tradeType", "occurDate"]);
+  assert.equal(columns[1].matrixType, "option");
+  assert.deepEqual(columns[1].operators.map((item) => item.value), ["EQ", "IN", "CONTAINS_ANY", "CONTAINS_ALL"]);
 });
 
 test("business dictionary keeps dictionary matrix semantics when runtime value is INPUT", () => {
@@ -97,7 +100,7 @@ test("business dictionary keeps dictionary matrix semantics when runtime value i
   assert.equal(columns.length, 1);
   assert.equal(columns[0].matrixType, "option");
   assert.equal(columns[0].optionSourceType, "BUSINESS_DICT");
-  assert.deepEqual(columns[0].operators.map((item) => item.value), ["EQ", "IN"]);
+  assert.deepEqual(columns[0].operators.map((item) => item.value), ["EQ", "IN", "CONTAINS_ANY", "CONTAINS_ALL"]);
 });
 
 test("simple fixed rule maps to explicit wildcard cells and round-trips to EQ conditions", () => {
@@ -168,7 +171,33 @@ test("dictionary IN overlap uses set intersection and canonical signatures", () 
   assert.equal(disjointResult.errors.length, 0);
 });
 
-test("formula and structured date/time variables stay in advanced mode", () => {
+test("rate summaries translate option labels and operators without exposing stored codes", () => {
+  const columns = matrixColumnsFromVariables([variables[0], variables[2]]);
+  const row = createEmptyMatrixRow(columns);
+  row.cells.tradeType = { operatorCode: "IN", value: "OUT,IN" };
+  row.cells.quantity = { comparisons: [
+    { operatorCode: "GE", value: "10" },
+    { operatorCode: "LT", value: "20" },
+  ] };
+  const summary = matrixConditionSummary(row, columns);
+  assert.equal(summary, "数量：大于等于 10 且 小于 20；贸易类型：属于任一 外贸、内贸");
+  assert.equal(summary.includes("OUT"), false);
+
+  row.cells.tradeType = { operatorCode: "IN", value: "REMOVED" };
+  assert.equal(matrixConditionSummary(row, [columns[1]]), "贸易类型：属于任一 选项已失效");
+  row.cells.tradeType = { operatorCode: "EQ", value: "" };
+  assert.equal(matrixConditionSummary(row, [columns[1]]), "贸易类型：等于 待填写");
+});
+
+test("rate summaries omit wildcard cells and show all-business rules clearly", () => {
+  const columns = matrixColumnsFromVariables([variables[0]]);
+  const row = createEmptyMatrixRow(columns);
+  assert.equal(matrixConditionSummary(row, columns), "全部业务");
+  row.cells.tradeType = { operatorCode: "EQ", value: "OUT" };
+  assert.equal(matrixConditionSummary(row, columns), "贸易类型：等于 外贸");
+});
+
+test("typed formula results can be scalar conditions while structured date/time values stay protected", () => {
   const columns = matrixColumnsFromVariables([
     {
       variableCode: "formulaAmount",
@@ -194,10 +223,10 @@ test("formula and structured date/time variables stay in advanced mode", () => {
       sortNo: 30,
     },
   ]);
-  assert.deepEqual(columns, []);
+  assert.deepEqual(columns.map((column) => [column.variableCode, column.matrixType]), [["formulaAmount", "number"]]);
 });
 
-test("temporal data types stay in advanced mode even with dictionary metadata", () => {
+test("scalar temporal data owns the typed matrix editor even with dictionary metadata", () => {
   const columns = matrixColumnsFromVariables([
     {
       variableCode: "workDateTime",
@@ -229,7 +258,10 @@ test("temporal data types stay in advanced mode even with dictionary metadata", 
       hasOptionSnapshot: true,
     },
   });
-  assert.deepEqual(columns, []);
+  assert.equal(columns.length, 1);
+  assert.equal(columns[0].variableCode, "workDateTime");
+  assert.equal(columns[0].matrixType, "datetime");
+  assert.ok(columns[0].operators.some((item) => item.value === "BETWEEN"));
 });
 
 test("platform dictionary without a complete option snapshot is excluded", () => {
@@ -462,6 +494,234 @@ test("numeric aliases use the same typed matrix policy as NUMBER", () => {
       dataType,
     }]);
     assert.equal(columns[0]?.matrixType, "number", dataType);
-    assert.deepEqual(columns[0]?.operators.map((item) => item.value), ["EQ", "GT", "GE", "LT", "LE"]);
+    assert.deepEqual(columns[0]?.operators.map((item) => item.value), ["EQ", "GT", "GE", "LT", "LE", "BETWEEN"]);
   }
+});
+
+test("焦煤和矿石共享一条IN费率，其他货类不在适用集合", () => {
+  const columns = matrixColumnsFromVariables([{
+    variableCode: "cargo", variableName: "货类", dataType: "STRING", optionSourceType: "BUSINESS_DICT",
+    options: [{ value: "COKING_COAL", label: "焦煤" }, { value: "ORE", label: "矿石" }, { value: "OTHER", label: "其他" }],
+    hasOptionSnapshot: true,
+  }]);
+  assert.equal(columns[0].defaultOperator, "IN");
+  const row = createEmptyMatrixRow(columns, { ruleCode: "CARGO_3", rateValue: 3, quantityVariableCode: "tonnage" });
+  row.cells.cargo = { operatorCode: "IN", value: "COKING_COAL,ORE" };
+  assert.equal(validateMatrixRows([row], columns).valid, true);
+  const payload = matrixRowToRulePayload(row, columns);
+  assert.equal(payload.conditions.length, 1);
+  assert.deepEqual(payload.conditions[0].compareValue.split(","), ["COKING_COAL", "ORE"]);
+  assert.equal(payload.quantityVariableCode, "tonnage");
+  assert.equal(payload.pricingConfig.rateValue, 3);
+  // A disjoint cargo row is valid at the same execution position.
+  const other = createEmptyMatrixRow(columns, { priority: row.priority, sortNo: row.sortNo });
+  other.cells.cargo = { operatorCode: "EQ", value: "OTHER" };
+  assert.equal(validateMatrixRows([row, other], columns).valid, true);
+});
+
+test("numeric inclusive BETWEEN preserves equal endpoints and rejects reversed or incomplete ranges", () => {
+  const columns = matrixColumnsFromVariables([{ variableCode: "weight", dataType: "NUMBER" }]);
+  const row = createEmptyMatrixRow(columns);
+  for (const value of ["10,20", "10,10", "9007199254740992.01,9007199254740992.02"]) {
+    row.cells.weight = { operatorCode: "BETWEEN", value };
+    assert.equal(validateMatrixRows([row], columns).valid, true, value);
+    assert.equal(matrixRowToRulePayload(row, columns).conditions[0].compareValue, value);
+  }
+  for (const value of ["20,10", "10,", ",20", "10,20,30", "10,NaN"]) {
+    row.cells.weight = { operatorCode: "BETWEEN", value };
+    assert.equal(validateMatrixRows([row], columns).valid, false, value);
+  }
+});
+
+test("multiple comparisons for one number round-trip and preserve each condition metadata", () => {
+  const columns = matrixColumnsFromVariables([{ variableCode: "weight", dataType: "NUMBER" }]);
+  const source = {
+    ...fixedRule, sortNo: 27, remark: "保留的业务说明", effectiveStart: "2026-10-01", customMeta: { owner: "billing" },
+    pricingConfig: { rateValue: 3, customRounding: "HALF_UP" },
+    conditions: [
+      { conditionId: 81, variableCode: "weight", groupNo: 1, sortNo: 30, operatorCode: "GT", compareValue: " 10.00 ", status: "0", remark: "下界" },
+      { conditionId: 82, variableCode: "weight", groupNo: 1, sortNo: 40, operatorCode: "LE", compareValue: "20", status: "0", remark: "上界" },
+    ],
+  };
+  assert.equal(isMatrixCompatibleRule(source, columns), true);
+  const row = ruleToMatrixRow(source, columns);
+  assert.equal(row.cells.weight.comparisons.length, 2);
+  assert.equal(validateMatrixRows([row], columns).valid, true);
+  row.rateValue = 4;
+  const payload = matrixRowToRulePayload(row, columns);
+  assert.deepEqual(payload.conditions, source.conditions);
+  assert.deepEqual(payload.customMeta, source.customMeta);
+  assert.equal(payload.remark, source.remark);
+  assert.equal(payload.sortNo, source.sortNo);
+  assert.equal(payload.pricingConfig.customRounding, "HALF_UP");
+  assert.equal(payload.pricingConfig.rateValue, 4);
+  row.cells.weight.comparisons = row.cells.weight.comparisons.slice(1);
+  const removedLower = matrixRowToRulePayload(row, columns);
+  assert.equal(removedLower.conditions[0].conditionId, 82);
+  assert.equal(removedLower.conditions[0].remark, "上界");
+});
+
+test("contradictory AND comparisons are blocked instead of silently saving an empty range", () => {
+  const columns = matrixColumnsFromVariables([{ variableCode: "weight", dataType: "NUMBER" }]);
+  const row = createEmptyMatrixRow(columns);
+  row.cells.weight = { comparisons: [{ operatorCode: "GT", value: "20" }, { operatorCode: "LE", value: "10" }] };
+  assert.ok(validateMatrixRows([row], columns).errors.some((item) => item.code === "EMPTY_INTERVAL"));
+});
+
+test("dates, date times and daily times use typed scalar matrix columns", () => {
+  const columns = matrixColumnsFromVariables([
+    { variableCode: "day", dataType: "DATE" },
+    { variableCode: "at", dataType: "DATETIME" },
+    { variableCode: "clock", dataType: "TIME_OF_DAY" },
+  ]);
+  assert.deepEqual(columns.map((item) => item.matrixType), ["date", "datetime", "time"]);
+  const row = createEmptyMatrixRow(columns);
+  row.cells.day = { operatorCode: "BETWEEN", value: "2026-10-01,2026-10-31" };
+  row.cells.at = { operatorCode: "GE", value: "2026-10-20 12:30:00" };
+  row.cells.clock = { operatorCode: "BETWEEN", value: "22:00:00,02:00:00" };
+  assert.equal(validateMatrixRows([row], columns).valid, true);
+  const payload = matrixRowToRulePayload(row, columns);
+  assert.equal(isMatrixCompatibleRule(payload, columns), true);
+  assert.deepEqual(ruleToMatrixRow(payload, columns).cells, row.cells);
+  row.cells.day.value = "2026-02-30,2026-10-31";
+  assert.ok(validateMatrixRows([row], columns).errors.some((item) => item.code === "INVALID_TEMPORAL"));
+  row.cells.day.value = "2026-10-31,2026-10-01";
+  assert.equal(validateMatrixRows([row], columns).valid, false);
+});
+
+test("daily overnight time ranges detect overlap on both sides of midnight", () => {
+  const columns = matrixColumnsFromVariables([{ variableCode: "clock", dataType: "TIME" }]);
+  const night = createEmptyMatrixRow(columns, { priority: 100 });
+  night.cells.clock = { operatorCode: "BETWEEN", value: "22:00:00,02:00:00" };
+  const other = createEmptyMatrixRow(columns, { priority: 100 });
+  other.cells.clock = { operatorCode: "EQ", value: "01:00:00" };
+  assert.ok(validateMatrixRows([night, other], columns).errors.some((item) => item.code === "OVERLAP"));
+  other.cells.clock.value = "23:00:00";
+  assert.equal(validateMatrixRows([night, other], columns).valid, false);
+  other.cells.clock.value = "12:00:00";
+  assert.equal(validateMatrixRows([night, other], columns).valid, true);
+});
+
+test("overlap resolution follows priority then sortNo, independent of condition specificity", () => {
+  const columns = matrixColumnsFromVariables([{ variableCode: "weight", dataType: "NUMBER" }]);
+  const earlier = createEmptyMatrixRow(columns, { priority: 100, sortNo: 10 });
+  earlier.cells.weight = { operatorCode: "GE", value: "10" };
+  const later = createEmptyMatrixRow(columns, { priority: 90, sortNo: 10 });
+  later.cells.weight = { operatorCode: "LE", value: "20" };
+  let result = validateMatrixRows([earlier, later], columns);
+  assert.equal(result.valid, true);
+  assert.equal(result.warnings[0].code, "PRIORITY_OVERRIDE");
+  later.priority = 100;
+  later.sortNo = 20;
+  assert.equal(validateMatrixRows([earlier, later], columns).valid, true);
+  assert.ok(compareMatrixExecutionOrder(earlier, later) < 0);
+  later.sortNo = 10;
+  assert.ok(validateMatrixRows([earlier, later], columns).errors.some((item) => item.code === "OVERLAP"));
+});
+
+test("inactive rows do not create matching conflicts and inactive source conditions stay protected", () => {
+  const columns = matrixColumnsFromVariables([variables[0]]);
+  const active = ruleToMatrixRow(fixedRule, columns);
+  const inactive = ruleToMatrixRow({ ...fixedRule, ruleId: 12, status: "1" }, columns);
+  assert.equal(validateMatrixRows([active, inactive], columns).valid, true);
+  assert.equal(matrixRowToRulePayload(inactive, columns).status, "1");
+  const inactiveCondition = { ...fixedRule, conditions: [{ ...fixedRule.conditions[0], status: "1", conditionId: 90 }] };
+  assert.equal(isMatrixCompatibleRule(inactiveCondition, columns), false);
+  assert.equal(ruleToMatrixRow(inactiveCondition, columns), null);
+});
+
+test("date metadata and existing condition source order survive matrix rate edits", () => {
+  const columns = matrixColumnsFromVariables([{ variableCode: "date", dataType: "DATE" }, variables[0]]);
+  const source = {
+    ...fixedRule,
+    conditions: [
+      { conditionId: 2, variableCode: "tradeType", groupNo: 1, sortNo: 90, operatorCode: "IN", compareValue: " OUT,IN ", status: "0", displayName: "历史贸易名" },
+      { conditionId: 1, variableCode: "date", groupNo: 1, sortNo: 20, operatorCode: "BETWEEN", compareValue: "2026-10-01,2026-10-31", status: "0", displayName: "作业日期" },
+    ],
+  };
+  const row = ruleToMatrixRow(source, columns);
+  assert.ok(row);
+  row.rateValue = 5;
+  assert.deepEqual(matrixRowToRulePayload(row, columns).conditions, source.conditions);
+});
+
+test("unsupported left arrays, zoned instants and structured temporal values are never coerced", () => {
+  const columns = matrixColumnsFromVariables([{ variableCode: "date", dataType: "DATE" }]);
+  assert.equal(isMatrixCompatibleRule({ ...fixedRule, conditions: [{ variableCode: "date", operatorCode: "EQ", compareValue: "2026-10-01,2026-10-31" }] }, columns), false);
+  assert.deepEqual(matrixColumnsFromVariables([
+    { variableCode: "instant", dataType: "INSTANT" },
+    { variableCode: "zoned", dataType: "ZONEDDATETIME" },
+    { variableCode: "range", dataType: "DATE_RANGE" },
+    { variableCode: "json", dataType: "JSON" },
+    { variableCode: "array", dataType: "ARRAY" },
+  ]), []);
+});
+
+test("dictionary codes with structural delimiters cannot accidentally broaden an IN condition", () => {
+  for (const code of ["COAL,ORE", "COAL，ORE"]) {
+    assert.deepEqual(matrixColumnsFromVariables([{
+      variableCode: "cargo", dataType: "STRING", optionSourceType: "BUSINESS_DICT", hasOptionSnapshot: true,
+      options: [{ label: "组合编码", value: code }, { label: "焦煤", value: "COAL" }, { label: "矿石", value: "ORE" }],
+    }]), []);
+  }
+});
+
+test("a new comparison after removing an original comparison receives no inherited condition ID", () => {
+  const columns = matrixColumnsFromVariables([{ variableCode: "weight", dataType: "NUMBER" }]);
+  const row = ruleToMatrixRow({ ...fixedRule, conditions: [{ conditionId: 81, variableCode: "weight", operatorCode: "GT", compareValue: "10", status: "0" }] }, columns);
+  row.cells.weight = { operatorCode: "LE", value: "20", _sourceIndex: -1 };
+  const payload = matrixRowToRulePayload(row, columns);
+  assert.equal(payload.conditions.length, 1);
+  assert.equal(payload.conditions[0].conditionId, undefined);
+  assert.equal(payload.conditions[0].operatorCode, "LE");
+  assert.equal(payload.conditions[0].status, "0");
+});
+
+test("a numeric tier basis can also be the quantity and a matrix range condition without changing its role", () => {
+  const variable = { variableCode: "tonnage", variableName: "结算吨数", dataType: "NUMBER", relationType: "TIER_BASIS" };
+  const columns = matrixColumnsFromVariables([variable]);
+  assert.equal(columns[0]?.matrixType, "number");
+  const row = createEmptyMatrixRow(columns, { quantityVariableCode: "tonnage", rateValue: 3 });
+  row.cells.tonnage = { operatorCode: "BETWEEN", value: "10,20" };
+  assert.equal(validateMatrixRows([row], columns).valid, true);
+  const payload = matrixRowToRulePayload(row, columns);
+  assert.equal(payload.quantityVariableCode, "tonnage");
+  assert.equal(payload.conditions[0].variableCode, "tonnage");
+  assert.equal(variable.relationType, "TIER_BASIS");
+  assert.equal(matrixColumnsFromVariables([{ ...variable, relationType: "TIER" }]).length, 1);
+});
+
+test("clearing a price stays empty so validation catches it instead of restoring the old value", () => {
+  const columns = matrixColumnsFromVariables([{ variableCode: "kind", variableName: "货类", dataType: "STRING", sourceType: "DICT", options: [{ value: "COAL", label: "焦煤" }], hasOptionSnapshot: true }]);
+  const source = { ruleCode: "R1", ruleName: "费率", ruleType: "FIXED_RATE", pricingConfig: { rateValue: 3 }, conditions: [] };
+  const row = ruleToMatrixRow(source, columns);
+  row.rateValue = undefined;
+  const payload = matrixRowToRulePayload(row, columns);
+  assert.equal(payload.pricingConfig.rateValue, undefined);
+  assert.equal(validateMatrixRows([row], columns).valid, false);
+});
+
+test("declared formula result types have the same scalar editors and operators as direct inputs", () => {
+  for (const [dataType, matrixType] of [["NUMBER", "number"], ["TEXT", "text"], ["BOOLEAN", "boolean"], ["DATE", "date"]]) {
+    const variable = { variableCode: "derived", variableType: "FORMULA", sourceType: "FORMULA", dataType };
+    const columns = matrixColumnsFromVariables([variable]);
+    assert.equal(columns[0]?.matrixType, matrixType, dataType);
+    assert.deepEqual(columns[0].operators, operatorOptionsForVariable({ dataType }, "matrix"));
+  }
+  assert.deepEqual(matrixColumnsFromVariables([{ variableCode: "unknownFormula", sourceType: "FORMULA" }]), []);
+});
+
+test("excluded columns expose concrete reasons instead of silently disappearing", () => {
+  assert.match(matrixVariableExclusionReason({ variableCode: "json", dataType: "JSON" }), /JSON/);
+  assert.match(matrixVariableExclusionReason({ variableCode: "dict", dataType: "STRING", optionSourceType: "BUSINESS_DICT" }), /字典选项/);
+  assert.match(matrixVariableExclusionReason({ variableCode: "range", dataType: "DATE_RANGE" }), /区间语义/);
+  assert.equal(matrixVariableExclusionReason({ variableCode: "qty", dataType: "NUMBER", relationType: "TIER_BASIS" }), "");
+});
+
+test("legacy DICT runtime sources still use their authoritative option snapshot", () => {
+  const columns = matrixColumnsFromVariables([{ variableCode: "cargo", dataType: "STRING", sourceType: "DICT" }], {
+    cargo: { options: [{ value: "COAL", label: "焦煤" }, { value: "ORE", label: "矿石" }], total: 2, hasOptionSnapshot: true },
+  });
+  assert.equal(columns[0].matrixType, "option");
+  assert.equal(columns[0].defaultOperator, "IN");
 });
