@@ -1,5 +1,6 @@
 import { createApp } from "vue";
 import ElementPlus from "element-plus";
+import zhCn from "element-plus/es/locale/lang/zh-cn";
 import "element-plus/dist/index.css";
 import { CostLiteWorkbench, createCostLiteApi, installCostLiteUi } from "../src/index";
 import "./preview.css";
@@ -29,6 +30,6 @@ const api = createCostLiteApi(async ({ method, url, params, data }) => {
 }, { basePath: "/cost" });
 
 const app = createApp(CostLiteWorkbench, { api });
-app.use(ElementPlus);
+app.use(ElementPlus, { locale: zhCn });
 installCostLiteUi(app, { api });
 app.mount("#app");
