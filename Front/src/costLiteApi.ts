@@ -126,10 +126,13 @@ export interface CostLiteApi {
   executeSimulationBatch(data: CostLiteRecord): Promise<CostLiteRecord>;
   precheckTask?(data: CostLiteRecord): Promise<CostLiteRecord>;
   submitTask(data: CostLiteRecord): Promise<CostLiteRecord>;
+  listTasks?(params?: CostLiteRecord): Promise<CostLitePage>;
+  getTask?(taskId: number | string, params?: CostLiteRecord): Promise<CostLiteRecord>;
 
   listBillingLogs(params?: CostLiteRecord): Promise<CostLitePage>;
   getBillingLog(simulationId: number | string): Promise<CostLiteRecord>;
   listResults(params?: CostLiteRecord): Promise<CostLitePage>;
+  getResultStats?(params?: CostLiteRecord): Promise<CostLiteRecord>;
   getResult(resultId: number | string): Promise<CostLiteRecord>;
   getTrace(traceId: number | string): Promise<CostLiteRecord>;
 }
@@ -443,6 +446,8 @@ export function createCostLiteApi(
       undefined,
       data,
     )),
+    listTasks: (params) => getPage("/run/task/list", params),
+    getTask: (taskId, params) => getRecord("/run/task/" + taskId, params),
 
     listBillingLogs: (params) => getPage(
       "/lite/billing-log/list",
@@ -452,6 +457,7 @@ export function createCostLiteApi(
       `/lite/billing-log/${simulationId}`,
     ),
     listResults: (params) => getPage("/run/result/list", params),
+    getResultStats: (params) => getRecord("/run/result/stats", params),
     getResult: (resultId) => getRecord(`/run/result/${resultId}`),
     getTrace: (traceId) => getRecord(`/run/trace/${traceId}`),
   };

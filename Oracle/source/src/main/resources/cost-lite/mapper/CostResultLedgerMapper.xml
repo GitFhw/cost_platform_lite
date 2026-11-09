@@ -120,6 +120,9 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             <if test="query.taskNo != null and query.taskNo != ''">
                 and task_no = #{query.taskNo}
             </if>
+            <if test="query.objectDimension != null and query.objectDimension != ''">
+                and object_dimension = #{query.objectDimension}
+            </if>
             <if test="query.feeCode != null and query.feeCode != ''">
                 and fee_code = #{query.feeCode}
             </if>

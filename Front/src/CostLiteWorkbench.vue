@@ -167,6 +167,8 @@ const bottomTab = ref<"simulation" | "logs">("simulation");
 const detailVisible = ref(false);
 const detailTitle = ref("详情");
 const detailJson = ref<unknown>({});
+const simulationLogDialogVisible = ref(false);
+const simulationLogDetail = ref<CostLiteRecord>({});
 const comparisonVisible = ref(false);
 const comparisonTitle = ref("JSON 比对");
 const comparisonSections = ref<Array<{ title: string; left: unknown; right: unknown }>>([]);
@@ -407,7 +409,7 @@ function statusTagType(dictType: string, value: unknown): "success" | "info" | "
   const normalized = String(value ?? "");
   if (normalized === "0" || normalized === "SUCCESS" || normalized === "ACTIVE") return "success";
   if (normalized === "1" || normalized === "FAILED" || normalized === "ERROR") return "danger";
-  if (normalized === "2" || normalized === "DRAFT" || normalized === "RUNNING") return "warning";
+  if (normalized === "2" || normalized === "DRAFT" || normalized === "RUNNING" || normalized === "PARTIAL") return "warning";
   return dictType.includes("status") ? "info" : "info";
 }
 
@@ -2996,6 +2998,41 @@ function canSelectBillingLog(row: CostLiteRecord): boolean {
 const logQuery = reactive({ pageNum: 1, pageSize: 20, status: "" });
 const billingLogs = ref<CostLiteRecord[]>([]);
 const billingLogTotal = ref(0);
+const simulationLogRecord = computed(() => simulationLogDetail.value.record || {});
+const simulationLogRows = computed<CostLiteRecord[]>(() => {
+  const result = simulationLogDetail.value.result || {};
+  if (Array.isArray(result.records)) return result.records;
+  if (!simulationLogDetail.value.record) return [];
+  const input = simulationLogDetail.value.input || {};
+  return [{
+    recordIndex: 1,
+    bizNo: input.bizNo || input.biz_no || "",
+    status: simulationLogRecord.value.status,
+    errorMessage: simulationLogRecord.value.errorMessage,
+    input,
+    variables: simulationLogDetail.value.variables,
+    explain: simulationLogDetail.value.explain,
+    result,
+  }];
+});
+const simulationLogAmountTotal = computed(() => {
+  const amount = Number(simulationLogDetail.value.result?.amountTotal);
+  return Number.isFinite(amount) ? amount : simulationLogRows.value.reduce(
+    (total, item) => total + Number(item.result?.amountTotal || 0), 0,
+  );
+});
+
+function simulationInputFields(item: CostLiteRecord): Array<{ key: string; value: string }> {
+  const input = item?.input && typeof item.input === "object" && !Array.isArray(item.input) ? item.input : {};
+  return Object.entries(input).map(([key, value]) => ({
+    key,
+    value: value === null || value === undefined ? "-" : typeof value === "object" ? JSON.stringify(value, null, 2) : String(value),
+  }));
+}
+
+function simulationFeeResults(item: CostLiteRecord): CostLiteRecord[] {
+  return Array.isArray(item?.result?.feeResults) ? item.result.feeResults : [];
+}
 
 async function loadBillingLogs(): Promise<void> {
   loading.logs = true;
@@ -3021,7 +3058,8 @@ watch(bottomTab, (tab) => {
 async function showBillingLog(row: CostLiteRecord): Promise<void> {
   loading.detail = true;
   try {
-    openJsonDetail("试算日志和结果", await api().getBillingLog(row.simulationId));
+    simulationLogDetail.value = await api().getBillingLog(row.simulationId);
+    simulationLogDialogVisible.value = true;
   } catch (error) {
     ElMessage.error(errorMessage(error, "试算日志详情加载失败"));
   } finally {
@@ -3587,8 +3625,17 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
             <el-table-column type="selection" width="44" :selectable="canSelectBillingLog" />
             <el-table-column prop="simulationId" label="日志ID" width="90" />
             <el-table-column prop="sceneName" label="场景" min-width="140" />
+            <el-table-column label="试算类型" width="100">
+              <template #default="{ row }">{{ row.simulationType === "BATCH" ? "批量" : "单次" }}</template>
+            </el-table-column>
+            <el-table-column label="记录数" width="88" align="right">
+              <template #default="{ row }">{{ row.recordCount || 1 }}</template>
+            </el-table-column>
             <el-table-column label="试算范围 / 费目" min-width="220" show-overflow-tooltip>
               <template #default="{ row }">{{ logFeeScope(row) }}</template>
+            </el-table-column>
+            <el-table-column label="合计金额" width="125" align="right">
+              <template #default="{ row }">{{ formatSimulationAmount(row.amountTotal) }}</template>
             </el-table-column>
             <el-table-column prop="simulationStatus" label="状态" width="90">
               <template #default="{ row }">
@@ -4287,6 +4334,49 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
 
     <el-dialog v-model="detailVisible" :title="detailTitle" width="760px">
       <div class="json-detail"><Warning v-if="detailTitle === '发布检查'" class="detail-icon" /><JsonEditor :model-value="detailJson" :title="detailTitle" readonly :rows="18" /></div>
+    </el-dialog>
+
+    <el-dialog v-model="simulationLogDialogVisible" title="试算明细" width="min(1120px, 96vw)" top="4vh" class="simulation-log-dialog">
+      <div class="simulation-log-summary">
+        <el-tag :type="simulationLogRecord.simulationType === 'BATCH' ? 'warning' : 'info'">
+          {{ simulationLogRecord.simulationType === "BATCH" ? "批量试算" : "单次试算" }}
+        </el-tag>
+        <span>{{ simulationLogRows.length }} 条输入</span>
+        <span>成功 {{ simulationLogRecord.successCount ?? (simulationLogRecord.status === "SUCCESS" ? 1 : 0) }}</span>
+        <span>失败 {{ simulationLogRecord.failedCount ?? (simulationLogRecord.status === "FAILED" ? 1 : 0) }}</span>
+        <strong>总金额 {{ formatSimulationAmount(simulationLogAmountTotal) }}</strong>
+      </div>
+      <el-table :data="simulationLogRows" row-key="recordIndex" border max-height="65vh" empty-text="没有试算明细">
+        <el-table-column type="expand">
+          <template #default="{ row }">
+            <div class="simulation-log-expanded">
+              <section>
+                <h3>原始输入字段</h3>
+                <el-table :data="simulationInputFields(row)" border size="small" empty-text="没有输入字段">
+                  <el-table-column prop="key" label="字段" width="210" />
+                  <el-table-column label="输入值" min-width="300"><template #default="{ row: field }"><pre class="simulation-log-value">{{ field.value }}</pre></template></el-table-column>
+                </el-table>
+              </section>
+              <section>
+                <h3>费用明细</h3>
+                <el-table :data="simulationFeeResults(row)" border size="small" empty-text="没有生成费用明细">
+                  <el-table-column prop="feeName" label="费目" min-width="150" />
+                  <el-table-column prop="feeCode" label="费用编码" min-width="130" />
+                  <el-table-column label="数量" width="130" align="right"><template #default="{ row: fee }">{{ fee.quantityValue ?? "-" }} {{ fee.unitCode || "" }}</template></el-table-column>
+                  <el-table-column label="单价" width="130" align="right"><template #default="{ row: fee }">{{ formatSimulationAmount(fee.unitPrice) }}</template></el-table-column>
+                  <el-table-column label="金额" width="140" align="right"><template #default="{ row: fee }">{{ formatSimulationAmount(fee.amountValue) }} {{ fee.currencyCode || "" }}</template></el-table-column>
+                </el-table>
+                <el-alert v-if="row.errorMessage" type="error" :title="row.errorMessage" :closable="false" class="simulation-log-error" />
+              </section>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="recordIndex" label="#" width="60" />
+        <el-table-column prop="bizNo" label="业务单号" min-width="170" show-overflow-tooltip />
+        <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag :type="statusTagType('cost_simulation_status', row.status)" size="small">{{ row.status === "PARTIAL" ? "部分失败" : dictLabel("cost_simulation_status", row.status) }}</el-tag></template></el-table-column>
+        <el-table-column label="金额" width="145" align="right"><template #default="{ row }">{{ formatSimulationAmount(row.result?.amountTotal) }}</template></el-table-column>
+        <el-table-column prop="errorMessage" label="异常" min-width="240" show-overflow-tooltip />
+      </el-table>
     </el-dialog>
     <el-dialog v-model="comparisonVisible" :title="comparisonTitle" width="92%" destroy-on-close append-to-body>
       <el-tabs v-model="comparisonActive" class="comparison-tabs">
@@ -5169,6 +5259,45 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.simulation-log-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  margin-bottom: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.simulation-log-summary strong {
+  margin-left: auto;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.simulation-log-expanded {
+  display: grid;
+  gap: 16px;
+  padding: 4px 8px 8px 32px;
+}
+
+.simulation-log-expanded h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.simulation-log-value {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+}
+
+.simulation-log-error { margin-top: 10px; }
+
+.simulation-log-dialog :deep(.el-dialog__body) { padding-top: 8px; }
 
 .runtime-table-toolbar {
   min-height: 36px;

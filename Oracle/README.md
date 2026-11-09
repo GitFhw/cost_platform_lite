@@ -383,11 +383,11 @@ curl -X POST http://127.0.0.1:18082/cost/run/simulation/batch-execute \
   }'
 ```
 
-`inputJson` 必须是非空对象数组，`bizNo` 在同一批次内必须唯一。每条输入都会保存一条 `cost_simulation_record`，成功和失败都保留；响应中的金额读取每条记录的 `result.amountTotal`，费目明细读取 `result.feeResults`；批量试算不会创建正式任务、正式结果台账或结果追溯。
+`inputJson` 必须是非空对象数组，`bizNo` 在同一批次内必须唯一。服务端逐条执行，整批只保存一条 `cost_simulation_record`，成功、失败和总金额都保留；响应中的批次金额读取 `amountTotal`，逐条费用明细读取 `records[*].result.feeResults`；批量试算不会创建正式任务、正式结果台账或结果追溯。升级已有库时，执行 `sql/migration-cost-simulation-batch-log.sql` 增加“部分失败”状态。
 
 ### 9.4 后端正式任务与结果
 
-正式任务不属于开放接口和工作台操作范围，只给业务系统后端或受保护的内部运维接口调用。正式任务使用 `/cost/run/task/submit`，任务详情使用 `/cost/run/task/{taskId}`，结果台账使用：
+正式任务不属于 OpenApp 开放接口；宿主启用正式表并保护管理路由后，可由 `CostLiteFormalPage` 提交和查看任务。正式任务使用 `/cost/run/task/submit`，任务详情使用 `/cost/run/task/{taskId}`，结果台账使用：
 
 ```text
 GET /cost/run/result/list
@@ -395,7 +395,7 @@ GET /cost/run/result/{resultId}
 GET /cost/run/trace/{traceId}
 ```
 
-正式任务会保存任务、明细、结果台账和追溯数据；本工作台不提供这些操作和页面，第三方报表如确有需要再由业务后端或只读服务查询。
+正式任务会保存任务、明细、结果台账和追溯数据；可通过可选的 `CostLiteFormalPage` 提交任务，并通过 `CostLiteResultsPage` 查询正式结果。正式表和 `cost.lite.formal-enabled` 开关需在宿主明确启用后才能使用。
 
 ### 9.5 场景级业务系统调用
 
@@ -411,7 +411,7 @@ GET /cost/run/trace/{traceId}
 
 如确实需要把计费服务作为跨系统开放 API，再启用下面的开放应用令牌模式；它是可选兼容能力，不是内嵌 Starter 集成的前置条件：
 
-开放接口只提供场景、版本、费目、模板和同步计费，不提供试算日志、正式任务或正式结果管理查询，也没有正式任务提交的开放接口。
+开放接口只提供场景、版本、费目、模板和同步计费，不提供试算日志、正式任务或正式结果管理查询，也没有正式任务提交的开放接口；可选正式页面调用的是受宿主保护的管理路由。
 
 ```json
 {
@@ -476,7 +476,7 @@ GET /cost/lite/billing-log/list?sceneId=1&pageNum=1&pageSize=20
 GET /cost/lite/billing-log/{simulationId}
 ```
 
-Starter 代理对应为 `/cost/logs` 和 `/cost/logs/{simulationId}`。开放令牌不开放管理查询，避免把管理能力下发到浏览器；正式结果查询只属于后端扩展，不属于本工作台。
+Starter 代理对应为 `/cost/logs` 和 `/cost/logs/{simulationId}`。开放令牌不开放管理查询，避免把管理能力下发到浏览器；正式结果查询由可选 `CostLiteResultsPage` 通过宿主保护的管理路由提供。
 
 ## 10. 公式与可插拔扩展
 
@@ -489,11 +489,11 @@ Starter 代理对应为 `/cost/logs` 和 `/cost/logs/{simulationId}`。开放令
 
 ## 11. 日志、结果与数据边界
 
-- 试算和同步计费成功、失败都写入母体 `cost_simulation_record`；试算结果保存在其中的 `result_json`，供工作台日志详情查看。
+- 试算和同步计费成功、失败都写入母体 `cost_simulation_record`；单次试算占一条，批量试算整批占一条，`result_json` 保留逐条结果供工作台日志详情查看。
 - 正式任务写入 `cost_calc_task`、任务明细、分片和输入批次相关表。
 - 正式计费数据写入 `cost_result_ledger`。
 - 规则命中、变量、条件和定价过程写入 `cost_result_trace`。
-- 正式任务和正式结果表是运行端保留的后端扩展能力，不在开放令牌和本工作台范围内。
+- 正式任务和正式结果表仍是可选能力，不属于开放令牌；宿主启用后可挂载对应前端页面。
 - 计费日志和结果数据不会因为前端页面关闭而丢失；报表由第三方按需自定义，不修改核心计费表结构。
 
 ## 12. 常见问题

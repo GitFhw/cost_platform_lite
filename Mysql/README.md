@@ -288,7 +288,7 @@ curl http://127.0.0.1:8080/cost/health
 Starter 只注册代理 Controller，不接管宿主鉴权。应由宿主安全框架保护 `/cost/**`：
 
 - 维护类接口只授予计费实施管理员。
-- 试算日志接口可单独授予只读角色；正式任务和正式结果仍由后端内部权限控制。
+- 试算日志接口可单独授予只读角色；正式核算与查询页面复用宿主登录态，正式接口继续由服务端权限控制。
 - `/cost/health` 可按项目要求放行或限制在内网。
 - 生产环境启用运行 Jar 管理 Token，并通过环境变量传给宿主。
 
@@ -389,7 +389,7 @@ curl -X POST http://127.0.0.1:8080/cost/simulations \
 | Starter 代理 | `POST /cost/simulations/batch` |
 | 独立 Jar | `POST /cost/run/simulation/batch-execute` |
 
-`inputJson` 传对象数组字符串，每个对象建议带唯一 `bizNo`。服务端逐条执行，成功和失败都写入 `cost_simulation_record`，返回批次统计和每条记录的单条详情节点；金额读取 `records[*].result.amountTotal`，费目明细读取 `records[*].result.feeResults`。不会创建正式任务、正式结果台账或结果追溯。
+`inputJson` 传对象数组字符串，每个对象建议带唯一 `bizNo`。服务端逐条执行，整批只写入一条 `cost_simulation_record`，包含批次统计、总金额和每条记录的单条详情节点；金额读取批次 `amountTotal`，费目明细读取 `records[*].result.feeResults`。不会创建正式任务、正式结果台账或结果追溯。升级已有库时，执行 `sql/migration-cost-simulation-batch-log.sql` 增加“部分失败”状态。
 
 ```json
 {
@@ -467,7 +467,7 @@ curl -X POST http://127.0.0.1:8080/cost/calculate \
 
 ## 17. 试算日志与结果查询方案
 
-工作台的“试算日志”页查询 `cost_simulation_record`，成功和失败都可打开详情，详情中包含试算输入、要素快照、解释和试算结果。正式结果台账不属于本工作台范围；如果业务系统后端启用受保护的正式任务链，再由后端或报表服务查询 `cost_result_ledger` 和 `cost_result_trace`。本工作台只需要以下试算日志查询路径：
+工作台的“试算日志”页查询 `cost_simulation_record`，成功、失败和部分失败都可打开详情。批量日志一行显示总金额，展开后逐条查看所有输入字段、费用明细和错误；正式费用查询另由 `CostLiteResultsPage` 展示，启用条件见 [Front/README.md](Front/README.md)。本工作台的试算日志使用以下查询路径：
 
 | 查询内容 | Starter 代理 | 独立 Jar |
 | --- | --- | --- |
@@ -483,7 +483,7 @@ curl -H "X-Cost-Lite-Token: $ADMIN_TOKEN" \
   "http://127.0.0.1:8080/cost/logs/10001"
 ```
 
-内嵌 Starter 集成时，试算日志和配置管理通过宿主权限保护；独立 Jar 管理接口使用 `X-Cost-Lite-Token`。OpenApp 令牌模式不开放试算日志、正式任务或正式结果管理查询；不要把管理 Token 下发给浏览器。第三方报表如启用正式核算，应由业务系统后端或只读投影服务查询，不修改计费核心表。
+内嵌 Starter 集成时，试算日志和配置管理通过宿主权限保护；独立 Jar 管理接口使用 `X-Cost-Lite-Token`。OpenApp 令牌模式不开放试算日志、正式任务或正式结果管理查询；不要把管理 Token 下发给浏览器。正式页面复用宿主登录态和请求适配器，需启用正式核算开关。
 
 ## 18. 高基数要素和规则组合
 
@@ -506,8 +506,8 @@ curl -H "X-Cost-Lite-Token: $ADMIN_TOKEN" \
 ## 20. 日志、结果和报表边界
 
 - 试算和同步计费成功或失败均写入 `cost_simulation_record`。
-- 试算结果保存在该表的 `result_json`，工作台只查询和展示这类结果。
-- 正式任务写入 `cost_calc_task`、明细和分片表；这是运行端保留的后端扩展能力，不在本工作台范围内。
+- 试算结果保存在该表的 `result_json`，工作台按单次或批次记录查询并展示逐笔结果。
+- 正式任务写入 `cost_calc_task`、明细和分片表；可选前端正式核算页通过受保护的管理路由提交并查看任务。
 - 正式计费数据写入 `cost_result_ledger`。
 - 命中规则、变量、条件和定价过程写入 `cost_result_trace`。
 - 第三方自定义报表应读取稳定结果表或调用查询接口，不直接修改计费核心表。

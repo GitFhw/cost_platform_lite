@@ -1016,6 +1016,7 @@ USING (
   UNION ALL SELECT 3, '已回滚', 'ROLLED_BACK', 'cost_publish_version_status', 'warning', 'N', '已被回滚的版本' FROM dual
   UNION ALL SELECT 1, '成功', 'SUCCESS', 'cost_simulation_status', 'success', 'Y', '试算成功' FROM dual
   UNION ALL SELECT 2, '失败', 'FAILED', 'cost_simulation_status', 'danger', 'N', '试算失败' FROM dual
+  UNION ALL SELECT 3, '部分失败', 'PARTIAL', 'cost_simulation_status', 'warning', 'N', '批量试算部分记录失败' FROM dual
 ) seed
 ON (target.dict_type = seed.dict_type AND target.dict_value = seed.dict_value)
 WHEN NOT MATCHED THEN INSERT

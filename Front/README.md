@@ -138,6 +138,8 @@ interface CostLiteRequest {
 
 不同业务系统菜单表差异较大，因此本目录不硬编码宿主菜单 SQL。实施时把清单字段翻译到宿主菜单模型即可。
 
+配置工作台仍是主页。正式任务提交和费用结果查询分别由 `CostLiteFormalPage`、`CostLiteResultsPage` 提供，均复用宿主注入的 `CostLiteApi`，不依赖母体菜单或 Vue Router。宿主可以把两个组件挂到自己选择的路由，并用 `feeQueryPath` 指定任务页跳转到费用查询的地址；本地预览路径为 `/formal-accounting` 和 `/fee-query`，主页 `/` 仍打开配置工作台。页面组件和建议路径从包入口单独导出。
+
 ## 8. 权限
 
 前端菜单权限只控制入口展示，后端必须继续保护同进程 Starter 或独立 Jar 的 `/cost/**` 管理路径；HTTP 代理还要保护代理入口。
@@ -147,7 +149,9 @@ interface CostLiteRequest {
 - 计费实施管理员：场景、费目、要素、规则、公式、发布、试算和试算日志。
 - 计费查看人员：配置只读和试算日志只读。
 
-工作台不提供同步计费、正式任务提交或正式结果台账页面。同步计费是业务系统后端的生产调用接口，工作台只用试算验证配置是否能处理真实业务数据。
+同步计费仍由业务系统后端通过现有计费接口调用。正式核算页负责预检查、创建单笔或批量任务并分页查看输入记录状态；费用查询页按账期、任务、业务单号、费目、核算对象维度和对象编码定位正式结果，并显示匹配条件下的金额汇总。明细会显示原始输入字段、数量、命中单价、金额和计算追溯。
+
+正式核算页依赖现有正式任务、结果和追溯接口。启用前须初始化当前数据库对应的可选正式核算表，并设置 cost.lite.formal-enabled=true；前端不会擅自启用宿主数据库能力。
 
 对于货种、客户、船舶等高基数要素，宿主应在变量上配置 `BUSINESS_DICT` 或 `BUSINESS_MASTER` 选项来源，并实现后端 `CostLiteOptionProvider`，返回编码、名称、禁用状态和分页信息；工作台只保存稳定编码，不把业务表复制进轻量库。平台字典使用 `PLATFORM_DICT`，从当前计费库的 `cost_*` 字典读取。
 
@@ -190,6 +194,6 @@ npm install
 npm run dev
 ```
 
-页面地址为 http://127.0.0.1:5173；默认代理 http://127.0.0.1:18080，可通过 COST_LITE_BACKEND 指定其他本机服务。可附加 sceneId/sceneCode 指定场景，并用 feeId/feeCode 直接定位费目，例如 ?sceneId=3&feeCode=CARGO_RATE。工作台新建、试算和发布会写入所连接的数据库。
+页面地址为 http://127.0.0.1:5173；默认代理 http://127.0.0.1:18080，可通过 COST_LITE_BACKEND 指定其他本机服务。主页 / 仍是配置工作台；正式核算和费用查询分别通过 /formal-accounting、/fee-query 直接访问。可附加 sceneId/sceneCode 指定场景，并用 feeId/feeCode 直接定位费目，例如 ?sceneId=3&feeCode=CARGO_RATE。工作台配置、试算、发布和正式核算会写入所连接的数据库。
 
 前端测试和生产构建分别执行 npm test、npm run build。矩阵通过 GET /cost/rule/batch 获取费目完整规则及指纹，以 POST /cost/rule/batch-save 原子保存并拒绝过期草稿；上线需同时部署包含该接口的后端核心。

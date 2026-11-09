@@ -270,7 +270,9 @@ public class CostRunServiceImpl implements ICostRunService {
         LinkedHashMap<String, Object> stats = new LinkedHashMap<>();
         stats.put("simulationCount", records.size());
         stats.put("successCount", records.stream().filter(item -> SIMULATION_STATUS_SUCCESS.equals(item.getStatus())).count());
-        stats.put("failedCount", records.stream().filter(item -> SIMULATION_STATUS_FAILED.equals(item.getStatus())).count());
+        stats.put("failedCount", records.stream().filter(item -> SIMULATION_STATUS_FAILED.equals(item.getStatus())
+                || "PARTIAL".equals(item.getStatus())).count());
+        stats.put("partialCount", records.stream().filter(item -> "PARTIAL".equals(item.getStatus())).count());
         stats.put("sceneCount", records.stream().map(CostSimulationRecord::getSceneId).filter(Objects::nonNull).distinct().count());
         return stats;
     }
@@ -384,12 +386,13 @@ public class CostRunServiceImpl implements ICostRunService {
         }
         Map<String, Object> input = parseObjectJson(bo.getInputJson(), "试算输入必须是 JSON 对象");
         CostSimulationRecord record = executeAndPersistSimulation(snapshot, input, "", billMonth,
-                targetFees, executionFees, includeExplain, isSceneSimulation(bo));
+                targetFees, executionFees, includeExplain, isSceneSimulation(bo), true);
         return selectSimulationDetail(record.getSimulationId());
     }
 
     @Override
     public Map<String, Object> executeSimulationBatch(CostSimulationExecuteBo bo) {
+        long startedAt = System.nanoTime();
         RuntimeSnapshot snapshot = loadRuntimeSnapshot(bo.getSceneId(), bo.getVersionId(), false, true);
         List<RuntimeFee> targetFees = resolveTargetRuntimeFees(snapshot, bo.getFeeIds(), bo.getFeeId(), bo.getFeeCode());
         List<RuntimeFee> executionFees = resolveFeeExecutionChains(snapshot, targetFees);
@@ -408,30 +411,67 @@ public class CostRunServiceImpl implements ICostRunService {
             Map<String, Object> input = inputs.get(i);
             String bizNo = resolveBizNo(input, i + 1);
             records.add(executeAndPersistSimulation(snapshot, input, bizNo, billMonth,
-                    targetFees, executionFees, includeExplain, isSceneSimulation(bo)));
+                    targetFees, executionFees, includeExplain, isSceneSimulation(bo), false));
         }
 
         enrichSimulationRecords(records);
-        LinkedHashMap<String, Object> result = new LinkedHashMap<>();
-        result.put("sceneId", snapshot.sceneId);
-        result.put("sceneCode", snapshot.sceneCode);
-        result.put("sceneName", snapshot.sceneName);
-        result.put("versionId", snapshot.versionId);
-        result.put("versionNo", snapshot.versionNo);
-        result.put("snapshotSource", snapshot.snapshotSource);
-        result.put("billMonth", billMonth);
-        result.put("totalCount", records.size());
-        result.put("successCount", records.stream().filter(item -> SIMULATION_STATUS_SUCCESS.equals(item.getStatus())).count());
-        result.put("failedCount", records.stream().filter(item -> SIMULATION_STATUS_FAILED.equals(item.getStatus())).count());
-        result.put("records", records.stream().map(this::buildSimulationBatchItem).collect(Collectors.toList()));
-        return result;
+        int successCount = (int) records.stream().filter(item -> SIMULATION_STATUS_SUCCESS.equals(item.getStatus())).count();
+        int failedCount = records.size() - successCount;
+        BigDecimal amountTotal = records.stream()
+                .filter(item -> SIMULATION_STATUS_SUCCESS.equals(item.getStatus()))
+                .map(item -> toBigDecimal(safeCastMap(parseJsonToObject(item.getResultJson())).get("amountTotal")))
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+
+        CostSimulationRecord batchRecord = new CostSimulationRecord();
+        batchRecord.setSceneId(snapshot.sceneId);
+        batchRecord.setVersionId(snapshot.versionId);
+        batchRecord.setBillMonth(billMonth);
+        batchRecord.setSimulationNo(buildRunNo("SIM"));
+        batchRecord.setInputJson(writeJson(inputs));
+        batchRecord.setFeeScope(isSceneSimulation(bo) ? "ALL" : targetFees.size() == 1 ? "SINGLE" : "MULTIPLE");
+        batchRecord.setFeeName(isSceneSimulation(bo) ? "" : targetFees.stream()
+                .map(fee -> firstNonBlank(fee.feeName, fee.feeCode)).collect(Collectors.joining("、")));
+        batchRecord.setDurationMs(durationMs);
+        batchRecord.setVariableJson(writeJson(Collections.emptyList()));
+        batchRecord.setExplainJson(writeJson(Collections.emptyList()));
+        batchRecord.setCreateBy(resolveOperator());
+        batchRecord.setCreateTime(DateUtils.getNowDate());
+        batchRecord.setStatus(successCount == records.size() ? SIMULATION_STATUS_SUCCESS
+                : successCount == 0 ? SIMULATION_STATUS_FAILED : "PARTIAL");
+        batchRecord.setErrorMessage(failedCount == 0 ? "" : "批量试算中有 " + failedCount + " 条记录失败");
+
+        LinkedHashMap<String, Object> batchResult = new LinkedHashMap<>(buildSimulationMetadata(
+                targetFees, executionFees, isSceneSimulation(bo)));
+        batchResult.put("simulationType", "BATCH");
+        batchResult.put("totalCount", records.size());
+        batchResult.put("successCount", successCount);
+        batchResult.put("failedCount", failedCount);
+        batchResult.put("amountTotal", amountTotal);
+        batchResult.put("durationMs", durationMs);
+        List<Map<String, Object>> storedRecords = new ArrayList<>();
+        for (int i = 0; i < records.size(); i++) {
+            Map<String, Object> item = buildSimulationBatchItem(records.get(i));
+            item.put("recordIndex", i + 1);
+            item.put("bizNo", resolveBizNo(inputs.get(i), i + 1));
+            item.remove("input");
+            storedRecords.add(item);
+        }
+        batchResult.put("records", storedRecords);
+        batchRecord.setResultJson(writeJson(batchResult));
+
+        // One parent log owns the whole batch; individual outcomes stay inside its result JSON.
+        simulationRecordMapper.insert(batchRecord);
+        return selectSimulationDetail(batchRecord.getSimulationId());
     }
 
     private CostSimulationRecord executeAndPersistSimulation(RuntimeSnapshot snapshot, Map<String, Object> input,
                                                              String bizNo, String billMonth,
                                                              List<RuntimeFee> targetFees,
                                                              List<RuntimeFee> executionFees,
-                                                             boolean includeExplain, boolean sceneScope) {
+                                                             boolean includeExplain, boolean sceneScope,
+                                                             boolean persist) {
         long startedAt = System.nanoTime();
         Map<String, Object> simulationMetadata = buildSimulationMetadata(targetFees, executionFees, sceneScope);
         Date now = DateUtils.getNowDate();
@@ -475,7 +515,9 @@ public class CostRunServiceImpl implements ICostRunService {
             record.setErrorMessage(limitLength(failureMessage, 1000));
         }
         // 业务执行失败也作为试算结果返回，确保外层事务提交失败日志。持久化异常继续向外抛出。
-        simulationRecordMapper.insert(record);
+        if (persist) {
+            simulationRecordMapper.insert(record);
+        }
         return record;
     }
 
@@ -534,7 +576,7 @@ public class CostRunServiceImpl implements ICostRunService {
         item.put("simulationNo", record.getSimulationNo());
         item.put("billMonth", firstNonBlank(record.getBillMonth(), ""));
         item.put("status", record.getStatus());
-        item.put("bizNo", resolveString(input, "bizNo", "biz_no"));
+        item.put("bizNo", resolveBizNo(input, 1));
         item.put("errorMessage", record.getErrorMessage());
         item.put("simulationTime", record.getCreateTime());
         // 批量项沿用单条试算详情的四个结果节点，调用方可直接读取 amountTotal 和 feeResults。
@@ -738,11 +780,41 @@ public class CostRunServiceImpl implements ICostRunService {
         }
         enrichSimulationRecords(Collections.singletonList(record));
         LinkedHashMap<String, Object> result = new LinkedHashMap<>();
+        Object input = parseJsonToObject(record.getInputJson());
+        Object variables = parseJsonToObject(record.getVariableJson());
+        Object explain = parseJsonToObject(record.getExplainJson());
+        Object parsedResult = parseJsonToObject(record.getResultJson());
         result.put("record", record);
-        result.put("input", parseJsonToObject(record.getInputJson()));
-        result.put("variables", parseJsonToObject(record.getVariableJson()));
-        result.put("explain", parseJsonToObject(record.getExplainJson()));
-        result.put("result", parseJsonToObject(record.getResultJson()));
+        result.put("input", input);
+        result.put("variables", variables);
+        result.put("explain", explain);
+        result.put("result", parsedResult);
+        if ("BATCH".equals(record.getSimulationType()) && parsedResult instanceof Map) {
+            Map<String, Object> batchResult = castMap(parsedResult);
+            List<Map<String, Object>> inputs = castMapList(input);
+            List<Map<String, Object>> details = new ArrayList<>();
+            List<Map<String, Object>> storedRecords = castMapList(batchResult.get("records"));
+            for (int i = 0; i < storedRecords.size(); i++) {
+                Map<String, Object> item = new LinkedHashMap<>(storedRecords.get(i));
+                item.put("recordIndex", i + 1);
+                item.put("input", i < inputs.size() ? inputs.get(i) : Collections.emptyMap());
+                details.add(item);
+            }
+            batchResult.put("records", details);
+            result.put("records", details);
+            result.put("totalCount", record.getRecordCount());
+            result.put("successCount", record.getSuccessCount());
+            result.put("failedCount", record.getFailedCount());
+            result.put("amountTotal", record.getAmountTotal());
+            result.put("variables", details.stream().map(item -> item.getOrDefault("variables", Collections.emptyMap())).collect(Collectors.toList()));
+            result.put("explain", details.stream().map(item -> item.getOrDefault("explain", Collections.emptyMap())).collect(Collectors.toList()));
+            result.put("sceneId", record.getSceneId());
+            result.put("sceneCode", record.getSceneCode());
+            result.put("sceneName", record.getSceneName());
+            result.put("versionId", record.getVersionId());
+            result.put("versionNo", record.getVersionNo());
+            result.put("billMonth", record.getBillMonth());
+        }
         return result;
     }
 
@@ -1342,6 +1414,14 @@ public class CostRunServiceImpl implements ICostRunService {
         LinkedHashMap<String, Object> result = new LinkedHashMap<>();
         result.put("ledger", ledger);
         result.put("trace", trace == null ? null : buildTraceView(trace));
+        CostCalcTaskDetail sourceDetail = null;
+        if (ledger.getTaskId() != null && StringUtils.isNotEmpty(ledger.getBizNo())) {
+            sourceDetail = calcTaskDetailMapper.selectOne(Wrappers.<CostCalcTaskDetail>lambdaQuery()
+                    .select(CostCalcTaskDetail::getInputJson)
+                    .eq(CostCalcTaskDetail::getTaskId, ledger.getTaskId())
+                    .eq(CostCalcTaskDetail::getBizNo, ledger.getBizNo()));
+        }
+        result.put("inputJson", sourceDetail == null ? "" : sourceDetail.getInputJson());
         return result;
     }
 
@@ -2943,6 +3023,7 @@ public class CostRunServiceImpl implements ICostRunService {
                 .eq(query.getFeeId() != null, CostResultLedger::getFeeId, query.getFeeId())
                 .eq(StringUtils.isNotEmpty(query.getBillMonth()), CostResultLedger::getBillMonth, query.getBillMonth())
                 .eq(StringUtils.isNotEmpty(query.getTaskNo()), CostResultLedger::getTaskNo, query.getTaskNo())
+                .eq(StringUtils.isNotEmpty(query.getObjectDimension()), CostResultLedger::getObjectDimension, query.getObjectDimension())
                 .eq(StringUtils.isNotEmpty(query.getFeeCode()), CostResultLedger::getFeeCode, query.getFeeCode())
                 .eq(StringUtils.isNotEmpty(query.getObjectCode()), CostResultLedger::getObjectCode, query.getObjectCode())
                 .like(StringUtils.isNotEmpty(query.getObjectName()), CostResultLedger::getObjectName, query.getObjectName())
@@ -3297,6 +3378,18 @@ public class CostRunServiceImpl implements ICostRunService {
             } else if (record.getVersionId() == null) {
                 record.setVersionNo(DRAFT_VERSION_LABEL);
             }
+            Object input = parseJsonToObject(record.getInputJson());
+            boolean batch = input instanceof List;
+            Map<String, Object> result = safeCastMap(parseJsonToObject(record.getResultJson()));
+            record.setSimulationType(batch ? "BATCH" : "SINGLE");
+            record.setRecordCount(batch ? castMapList(input).size() : 1);
+            int successCount = batch ? NumberUtils.toInt(String.valueOf(result.get("successCount")), 0)
+                    : SIMULATION_STATUS_SUCCESS.equals(record.getStatus()) ? 1 : 0;
+            int failedCount = batch ? NumberUtils.toInt(String.valueOf(result.get("failedCount")), 0)
+                    : SIMULATION_STATUS_FAILED.equals(record.getStatus()) ? 1 : 0;
+            record.setSuccessCount(successCount);
+            record.setFailedCount(failedCount);
+            record.setAmountTotal(toBigDecimal(result.get("amountTotal")));
         }
     }
 

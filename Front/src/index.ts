@@ -1,5 +1,7 @@
 import type { App } from "vue";
 import CostLiteWorkbench from "./CostLiteWorkbench.vue";
+import CostLiteFormalPage from "./CostLiteFormalPage.vue";
+import CostLiteResultsPage from "./CostLiteResultsPage.vue";
 import {
   COST_LITE_API_KEY,
   COST_LITE_PERMISSION_KEY,
@@ -10,9 +12,11 @@ import type { CostLiteApi } from "./costLiteApi";
 import RateMatrixEditor from "./RateMatrixEditor.vue";
 
 export * from "./costLiteApi";
+export * from "./costLiteRoutes";
 export * from "./operatorPolicy.js";
 export * from "./rateMatrix.js";
 export { CostLiteWorkbench };
+export { CostLiteFormalPage, CostLiteResultsPage };
 export { default as JsonEditor } from "./JsonEditor.vue";
 export { default as JsonDiffViewer } from "./JsonDiffViewer.vue";
 export { RateMatrixEditor };
@@ -33,6 +37,8 @@ export function installCostLiteUi(app: App, options: CostLiteUiOptions): void {
     });
   }
   app.component("CostLiteWorkbench", CostLiteWorkbench);
+  app.component("CostLiteFormalPage", CostLiteFormalPage);
+  app.component("CostLiteResultsPage", CostLiteResultsPage);
   app.component("RateMatrixEditor", RateMatrixEditor);
 }
 

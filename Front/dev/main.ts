@@ -2,7 +2,8 @@ import { createApp } from "vue";
 import ElementPlus from "element-plus";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import "element-plus/dist/index.css";
-import { CostLiteWorkbench, createCostLiteApi, installCostLiteUi } from "../src/index";
+import { createCostLiteApi, installCostLiteUi } from "../src/index";
+import LocalPreviewApp from "./LocalPreviewApp.vue";
 import "./preview.css";
 
 /** 本地宿主仅提供页面和同源 transport，计费仍由 Starter 的现有接口执行。 */
@@ -29,7 +30,7 @@ const api = createCostLiteApi(async ({ method, url, params, data }) => {
   return body;
 }, { basePath: "/cost" });
 
-const app = createApp(CostLiteWorkbench, { api });
+const app = createApp(LocalPreviewApp, { api });
 app.use(ElementPlus, { locale: zhCn });
 installCostLiteUi(app, { api });
 app.mount("#app");

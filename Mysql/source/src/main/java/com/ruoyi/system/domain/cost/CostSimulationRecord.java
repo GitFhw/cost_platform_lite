@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
 import java.io.Serializable;
+import java.math.BigDecimal;
 import java.util.Date;
 
 /**
@@ -127,4 +128,19 @@ public class CostSimulationRecord implements Serializable {
 
     @TableField("duration_ms")
     private Long durationMs;
+
+    @TableField(exist = false)
+    private String simulationType;
+
+    @TableField(exist = false)
+    private Integer recordCount;
+
+    @TableField(exist = false)
+    private Integer successCount;
+
+    @TableField(exist = false)
+    private Integer failedCount;
+
+    @TableField(exist = false)
+    private BigDecimal amountTotal;
 }

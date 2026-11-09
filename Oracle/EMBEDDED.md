@@ -117,7 +117,7 @@ const costLiteApi = createCostLiteApi(
 7. 提交错误 JSON，确认失败日志仍然留存。
 ```
 
-工作台只开放配置、发布检查、单条试算、批量试算、试算日志和试算结果；同步计费由业务后端调用，不开放正式任务和正式结果页面。正式接口和场景级/指定费目调用示例见 [API.md](API.md)。
+配置工作台提供配置、发布检查、单条/批量试算和试算日志；正式核算与费用查询由可选的 `CostLiteFormalPage`、`CostLiteResultsPage` 提供，宿主可按自身路由直接挂载。正式页面复用宿主登录态；启用前须初始化 `cost-lite-formal-schema.sql` 并打开 `cost.lite.formal-enabled`。正式接口和调用示例见 [API.md](API.md)。
 
 ## 6. 老项目兼容方式
 

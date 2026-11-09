@@ -11,11 +11,11 @@
 
 ## 1. 调用边界
 
-- 工作台只做配置维护、版本发布、真实业务数据试算和试算日志查看。
+- 配置工作台负责配置、发布和试算；可选的 `CostLiteFormalPage`、`CostLiteResultsPage` 复用同一管理 API，分别操作正式任务和结果台账。
 - 试算不创建正式任务、不写正式结果台账；结果保存在 `cost_simulation_record.result_json`。
 - 业务后端同步计费使用受保护的管理/集成路径，立即返回金额并保存 `billingLogId`；OpenApp 令牌模式仅作为可选兼容能力保留。
-- 受保护的批量试算只用于配置联调，每条输入写入一条 `cost_simulation_record`，不创建正式任务和正式结果台账。
-- 正式任务和正式结果查询属于受保护的业务后端内部接口，不属于工作台，也不应把管理令牌下发给浏览器。
+- 受保护的批量试算只用于配置联调；一批输入写入一条 `cost_simulation_record`，记录批次总额和每条输入的结果，不创建正式任务和正式结果台账。
+- 正式任务和正式结果查询仍是受保护的管理接口，不属于 OpenApp 能力。只有宿主已启用正式表和 `formal-enabled`，并以宿主登录态保护浏览器请求时，才挂载正式页面；管理令牌只保留在服务端。
 - 数据库账号、开放应用密钥和访问令牌不能放进浏览器。
 
 ## 2. 换取开放令牌
@@ -227,7 +227,7 @@ curl -X POST http://127.0.0.1:18082/cost/run/simulation/batch-execute \
   }'
 ```
 
-`inputJson` 必须是非空对象数组，`bizNo` 在同一批次内必须唯一。服务端逐条执行并逐条落 `cost_simulation_record`，成功和失败都会保留；响应返回 `totalCount`、`successCount`、`failedCount`，以及每条记录的摘要字段和单条详情同名的 `input`、`variables`、`explain`、`result` 节点。金额从既有 `result.amountTotal` 读取，费目明细从既有 `result.feeResults` 读取。批量试算不会写入 `cost_calc_task`、`cost_result_ledger` 或 `cost_result_trace`。
+`inputJson` 必须是非空对象数组，`bizNo` 在同一批次内必须唯一。服务端逐条执行，但整批只落一条 `cost_simulation_record`；日志详情保留批次总额、成功/失败数以及每条输入对应的 `input`、`variables`、`explain`、`result` 节点。金额从批次的 `amountTotal` 汇总值读取，逐条费用明细从 `records[*].result.feeResults` 读取。批量试算不会写入 `cost_calc_task`、`cost_result_ledger` 或 `cost_result_trace`。历史拆分式日志没有批次键，继续按旧的单条记录展示。
 
 ## 7. Java 后端调用示例
 
@@ -286,9 +286,9 @@ Starter 代理模式使用 `costLiteBaseUrl + "/cost/calculate"`，并由 Starte
 
 调用前应先执行预检查并使用业务侧幂等号；正式任务会写入 `cost_calc_task`、任务明细/分片、`cost_result_ledger` 和 `cost_result_trace`，与工作台试算的 `cost_simulation_record` 完全区分。是否开放该链路由宿主权限和业务流程决定。
 
-## 9. 明确不提供的接口
+## 9. 浏览器页面与接口边界
 
-OpenApp 路由没有正式任务提交、试算日志查询或正式结果查询；但集成项目可以直接使用上节列出的受保护管理路径。工作台仍不展示正式任务和正式结果页面，Starter/独立 Jar 的管理令牌只能由服务端保存。
+OpenApp 路由没有正式任务提交、试算日志查询或正式结果查询。可选前端正式页面使用上节列出的受保护管理路径，并复用宿主请求适配器和登录态；不得把 Starter/独立 Jar 的管理令牌写入浏览器代码。宿主不启用 `formal-enabled` 时，页面对应接口会明确拒绝访问。
 
 ## 10. 高基数要素和规则组合
 
