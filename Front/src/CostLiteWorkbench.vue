@@ -931,7 +931,7 @@ async function openFeeDialog(fee?: CostLiteRecord): Promise<void> {
     unitCode: fee?.unitCode || "",
     factorSummary: fee?.factorSummary || "",
     scopeDescription: fee?.scopeDescription || "",
-    objectDimension: fee?.objectDimension || selectedScene.value?.defaultObjectDimension || "",
+    objectDimension: fee?.objectDimension || "",
     sortNo: Number(fee?.sortNo ?? 10),
     status: fee?.status ?? "0",
     remark: fee?.remark || "",
