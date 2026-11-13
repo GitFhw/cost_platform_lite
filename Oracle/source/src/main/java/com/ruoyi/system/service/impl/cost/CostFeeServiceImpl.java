@@ -26,6 +26,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 
+import static com.ruoyi.system.service.cost.constant.CostDomainConstants.SCENE_STATUS_DRAFT;
+import static com.ruoyi.system.service.cost.constant.CostDomainConstants.STATUS_ENABLED;
+
 /**
  * 费用中心服务实现
  *
@@ -472,7 +475,7 @@ public class CostFeeServiceImpl implements ICostFeeService {
     }
 
     /**
-     * 校验费用所属场景必须存在且处于正常状态。
+     * 校验费用所属场景必须存在且处于正常或草稿状态。
      */
     private void validateSceneEnabled(Long sceneId) {
         if (sceneId == null) {
@@ -482,8 +485,8 @@ public class CostFeeServiceImpl implements ICostFeeService {
         if (scene == null) {
             throw new ServiceException("费用所属场景不存在");
         }
-        if (!"0".equals(scene.getStatus())) {
-            throw new ServiceException("费用所属场景不是正常状态，当前不允许继续维护");
+        if (!STATUS_ENABLED.equals(scene.getStatus()) && !SCENE_STATUS_DRAFT.equals(scene.getStatus())) {
+            throw new ServiceException("费用所属场景已停用或状态无效，当前不允许继续维护");
         }
     }
 

@@ -339,8 +339,8 @@ public class CostFormulaServiceImpl implements ICostFormulaService {
         if (scene == null) {
             throw new ServiceException("所属场景不存在，请刷新后重试");
         }
-        if (!STATUS_ENABLED.equals(scene.getStatus())) {
-            throw new ServiceException("所属场景已停用，不能维护公式");
+        if (!STATUS_ENABLED.equals(scene.getStatus()) && !SCENE_STATUS_DRAFT.equals(scene.getStatus())) {
+            throw new ServiceException("所属场景已停用或状态无效，不能维护公式");
         }
     }
 

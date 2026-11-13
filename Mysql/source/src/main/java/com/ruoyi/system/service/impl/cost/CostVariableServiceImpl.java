@@ -36,6 +36,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.*;
 
+import static com.ruoyi.system.service.cost.constant.CostDomainConstants.SCENE_STATUS_DRAFT;
+import static com.ruoyi.system.service.cost.constant.CostDomainConstants.STATUS_ENABLED;
+
 /**
  * 变量中心服务实现。
  *
@@ -1350,8 +1353,8 @@ public class CostVariableServiceImpl implements ICostVariableService {
         if (scene == null) {
             throw new ServiceException(objectName + "所属场景不存在");
         }
-        if (!"0".equals(scene.getStatus())) {
-            throw new ServiceException(objectName + "所属场景不是正常状态，当前不允许继续维护");
+        if (!STATUS_ENABLED.equals(scene.getStatus()) && !SCENE_STATUS_DRAFT.equals(scene.getStatus())) {
+            throw new ServiceException(objectName + "所属场景已停用或状态无效，当前不允许继续维护");
         }
     }
 

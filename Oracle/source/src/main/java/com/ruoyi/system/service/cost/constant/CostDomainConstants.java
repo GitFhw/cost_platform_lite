@@ -14,6 +14,7 @@ import com.ruoyi.system.service.cost.enums.CostVariableSourceType;
 
 public final class CostDomainConstants {
     public static final String STATUS_ENABLED = "0";
+    public static final String SCENE_STATUS_DRAFT = "2";
 
     public static final String SIMULATION_STATUS_SUCCESS = CostTaskStatus.SUCCESS.code();
     public static final String SIMULATION_STATUS_FAILED = CostTaskStatus.FAILED.code();
