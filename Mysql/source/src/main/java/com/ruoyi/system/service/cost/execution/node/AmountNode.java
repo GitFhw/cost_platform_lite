@@ -27,7 +27,7 @@ public class AmountNode implements PricingNode {
             }
         }
         result.amountValue = amountValue;
-        if (result.unitPrice == null && amountValue != null) {
+        if (result.unitPrice == null && amountValue != null && !RULE_TYPE_FORMULA.equals(ruleType) && !RULE_TYPE_FIXED_AMOUNT.equals(ruleType)) {
             result.unitPrice = amountValue.setScale(6, RoundingMode.HALF_UP);
         }
         Map<String, Object> explain = context.pricingExplain();

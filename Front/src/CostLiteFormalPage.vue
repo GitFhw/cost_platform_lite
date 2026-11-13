@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import JsonEditor from "./JsonEditor.vue";
 import { COST_LITE_API_KEY, type CostLiteApi, type CostLiteRecord } from "./costLiteApi";
 import { COST_LITE_PAGE_ROUTES } from "./costLiteRoutes";
 
@@ -13,6 +14,7 @@ const currentMonth = new Date().getFullYear() + "-" + String(new Date().getMonth
 const form = reactive({
   sceneId: "" as number | string,
   billMonth: currentMonth,
+  versionId: "" as number | string,
   mode: "single" as "single" | "batch",
   inputJson: '{"bizNo":"ORDER-001","quantity":1}',
   remark: "",
@@ -47,7 +49,7 @@ const inputShapeMessage = computed(() => {
 });
 const taskType = computed(() => form.mode === "batch" ? "FORMAL_BATCH" : "FORMAL_SINGLE");
 const canPrecheck = computed(() => Boolean(resolvedApi.value?.precheckTask)
-  && formalEnabled.value
+  && formalEnabled.value && Boolean(form.versionId) && String(form.versionId) === String(selectedScene.value?.activeVersionId)
   && Boolean(form.sceneId) && Boolean(form.billMonth) && inputShapeValid.value);
 const blockingItems = computed(() => Array.isArray(precheckResult.value.blockingItems) ? precheckResult.value.blockingItems : []);
 const warningItems = computed(() => Array.isArray(precheckResult.value.warningItems) ? precheckResult.value.warningItems : []);
@@ -63,7 +65,7 @@ function taskPayload(): CostLiteRecord {
   if (!selectedScene.value?.sceneId) throw new Error("请先选择场景。");
   return {
     sceneId: selectedScene.value.sceneId,
-    versionId: selectedScene.value.activeVersionId || undefined,
+    versionId: form.versionId,
     taskType: taskType.value,
     billMonth: form.billMonth,
     inputSourceType: "INLINE_JSON",
@@ -136,7 +138,7 @@ async function runPrecheck(): Promise<void> {
 }
 
 async function submitFormalTask(): Promise<void> {
-  if (!precheckResult.value.passed) return ElMessage.warning("请先完成并通过预检查。");
+  if (!canPrecheck.value || !precheckResult.value.passed) return ElMessage.warning("请先完成并通过预检查。");
   try {
     await ElMessageBox.confirm(
       "提交后会创建正式核算任务并写入正式结果台账，请确认账期和输入数据无误。",
@@ -211,7 +213,7 @@ async function openTask(taskId: number | string, pageNum = 1): Promise<void> {
 
 function viewTaskResults(): void {
   if (!activeTask.value.taskId) return;
-  window.location.href = props.feeQueryPath + "?taskId=" + encodeURIComponent(String(activeTask.value.taskId));
+  window.location.href = props.feeQueryPath + "?taskId=" + encodeURIComponent(String(activeTask.value.taskId)) + "&billMonth=" + encodeURIComponent(String(activeTask.value.billMonth || ""));
 }
 
 function taskStatusText(value: unknown): string {
@@ -228,7 +230,8 @@ function statusType(value: unknown): string {
   return "info";
 }
 
-watch(() => [form.sceneId, form.billMonth, form.mode, form.inputJson], () => { precheckResult.value = {}; });
+watch(() => form.sceneId, () => { form.versionId = selectedScene.value?.activeVersionId || ""; });
+watch(() => [form.sceneId, form.versionId, form.billMonth, form.mode, form.inputJson], () => { precheckResult.value = {}; });
 onMounted(() => { void initialize(); });
 </script>
 
@@ -250,7 +253,7 @@ onMounted(() => { void initialize(); });
           </el-select>
         </el-form-item>
         <el-form-item label="生效版本">
-          <el-input :model-value="selectedScene ? (selectedScene.activeVersionNo || selectedScene.activeVersionId || '未发布') : ''" readonly />
+          <el-select v-model="form.versionId" placeholder="暂无生效版本，请先发布并生效" :disabled="!selectedScene?.activeVersionId" class="wide-control"><el-option v-if="selectedScene?.activeVersionId" :label="String(selectedScene.activeVersionNo || selectedScene.activeVersionId)" :value="selectedScene.activeVersionId" /></el-select>
         </el-form-item>
         <el-form-item label="核算账期">
           <el-date-picker v-model="form.billMonth" type="month" value-format="YYYY-MM" placeholder="选择账期" class="wide-control" />
@@ -263,7 +266,7 @@ onMounted(() => { void initialize(); });
         </el-form-item>
         <el-form-item label="输入业务数据 JSON" class="input-field">
           <template #label><span>输入业务数据 JSON</span><el-button link type="primary" :loading="loading.template" @click="loadInputTemplate">填入输入模板</el-button></template>
-          <el-input v-model="form.inputJson" type="textarea" :autosize="{ minRows: 9, maxRows: 22 }" spellcheck="false" placeholder="单笔输入对象；批量输入对象数组" />
+          <JsonEditor v-model="form.inputJson" title="核算输入 JSON" :rows="14" placeholder="单笔输入对象；批量输入对象数组" style="width: 100%" />
           <small v-if="inputShapeMessage" class="field-error">{{ inputShapeMessage }}</small>
           <small v-else class="field-help">每个业务对象会保留原始输入字段，并在费用明细中对应单价、数量和金额。</small>
         </el-form-item>
@@ -271,7 +274,7 @@ onMounted(() => { void initialize(); });
       </el-form>
       <div class="form-actions">
         <el-button type="primary" :loading="loading.precheck" :disabled="!canPrecheck" @click="runPrecheck">预检查</el-button>
-        <el-button type="success" :loading="loading.submit" :disabled="!formalEnabled || !precheckResult.passed || loading.precheck" @click="submitFormalTask">提交正式核算</el-button>
+        <el-button type="success" :loading="loading.submit" :disabled="!canPrecheck || !precheckResult.passed || loading.precheck" @click="submitFormalTask">提交正式核算</el-button>
       </div>
       <div v-if="precheckResult.items" class="precheck-panel">
         <el-alert :type="precheckResult.passed ? 'success' : 'error'" :title="String(precheckResult.message || '预检查完成')" :closable="false" show-icon />
@@ -320,6 +323,7 @@ onMounted(() => { void initialize(); });
         <el-table :data="details" empty-text="任务明细尚未生成">
           <el-table-column prop="bizNo" label="业务单号" min-width="170" />
           <el-table-column prop="detailStatus" label="记录状态" width="115" />
+          <el-table-column prop="resultSummary" label="核算结果" min-width="200" />
           <el-table-column prop="retryCount" label="重试次数" width="95" />
           <el-table-column prop="errorMessage" label="异常信息" min-width="220" show-overflow-tooltip />
         </el-table>

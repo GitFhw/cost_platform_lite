@@ -499,6 +499,11 @@ public class CostPublishServiceImpl implements ICostPublishService {
                 bundle.ruleToFeeCode.put(snapshot.getObjectCode(), feeCode);
                 bundle.feeRuleCodes.computeIfAbsent(feeCode, key -> new TreeSet<>()).add(snapshot.getObjectCode());
                 addRefVariable(bundle, feeCode, stringValue(json.get("quantityVariableCode")));
+                Object rawPricing = json.get("pricingJson");
+                Map<String, Object> pricing = rawPricing instanceof Map
+                        ? (Map<String, Object>) rawPricing
+                        : PublishJsonSupport.parseJsonMap(stringValue(rawPricing));
+                addRefVariable(bundle, feeCode, stringValue(pricing.get("rateVariableCode")));
             } else if (SNAPSHOT_RULE_CONDITION.equals(snapshot.getSnapshotType())) {
                 String ruleCode = stringValue(json.get("ruleCode"));
                 String feeCode = stringValue(json.get("feeCode"));
@@ -640,6 +645,7 @@ public class CostPublishServiceImpl implements ICostPublishService {
             bundle.ruleToFeeCode.put(rule.getRuleCode(), rule.getFeeCode());
             bundle.feeRuleCodes.computeIfAbsent(rule.getFeeCode(), key -> new TreeSet<>()).add(rule.getRuleCode());
             addRefVariable(bundle, rule.getFeeCode(), rule.getQuantityVariableCode());
+            addRefVariable(bundle, rule.getFeeCode(), stringValue(PublishJsonSupport.parseJsonMap(rule.getPricingJson()).get("rateVariableCode")));
 
             CostPublishSnapshot snapshot = new CostPublishSnapshot();
             snapshot.setSnapshotType(SNAPSHOT_RULE);

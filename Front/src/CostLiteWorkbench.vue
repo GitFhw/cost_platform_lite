@@ -419,6 +419,7 @@ function formatDateTime(value: unknown): string {
 }
 
 function formatSimulationAmount(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "-";
   const amount = Number(value);
   return Number.isFinite(amount) ? amount.toFixed(2) : "-";
 }
@@ -1366,8 +1367,16 @@ const matrixOptionState = computed<Record<string, CostLiteRecord>>(() => {
 });
 const matrixColumns = computed(() => matrixColumnsFromVariables(feeVariableOptions.value, matrixOptionState.value));
 const matrixAdvancedRules = computed(() => matrixSourceRules.value.filter(
-  (rule) => !isMatrixCompatibleRule(rule, matrixColumns.value),
+  (rule) => String(rule.ruleType || "").toUpperCase() !== "FORMULA"
+    && !isMatrixCompatibleRule(rule, matrixColumns.value),
 ));
+const directFormulaRules = computed(() => matrixSourceRules.value.filter(
+  (rule) => String(rule.ruleType || "").toUpperCase() === "FORMULA",
+));
+const matrixPricingRules = computed(() => matrixSourceRules.value.filter(
+  (rule) => String(rule.ruleType || "").toUpperCase() !== "FORMULA",
+));
+const pricingPathConflict = computed(() => directFormulaRules.value.length > 0 && matrixPricingRules.value.length > 0);
 const matrixExcludedVariableCount = computed(() => Math.max(0,
   feeVariableOptions.value.length - matrixColumns.value.length,
 ));
@@ -1965,8 +1974,8 @@ async function loadMatrixRuleSources(sourceRules = rules.value): Promise<CostLit
         ? detail
         : { ...rule, matrixDetailUnavailable: true };
     } catch {
-      // The list endpoint is still a useful fallback for an existing rule;
-      // the advanced editor remains available if its detail cannot be read.
+      // Keep the original summary visible, but do not infer editable matrix
+      // conditions from a list response that omitted the detail graph.
       return { ...rule, matrixDetailUnavailable: true };
     }
   }));
@@ -1985,8 +1994,8 @@ async function openRateMatrix(): Promise<void> {
   loading.matrix = true;
   try {
     // Load the complete first page for every business dictionary before the
-    // columns are calculated. A total greater than the returned rows keeps
-    // the dimension in the advanced editor instead of offering unsafe input.
+    // columns are calculated. Incomplete or high-cardinality dimensions stay
+    // out of the lightweight matrix and remain visible as migration items.
     await Promise.all(feeVariableOptions.value.map(async (variable) => {
       const source = normalizedOptionSourceType(variable);
       if (source === "PLATFORM_DICT" || source === "BUSINESS_DICT") {
@@ -2017,10 +2026,8 @@ function matrixConditionSummary(row: CostLiteRecord): string {
 
 function matrixPriceSummary(row: CostLiteRecord): string {
   const unit = dictOptions("cost_unit_code").find((item) => String(item.value) === String(selectedFee.value?.unitCode))?.label || "元";
-  if (row.ruleType === "FIXED_AMOUNT") {
-    return `${row.amountValue ?? "待填写"} 元 / 次`;
-  }
   const quantity = feeQuantityVariableOptions.value.find((item) => String(item.variableCode) === String(row.quantityVariableCode));
+  if (row.pricingConfig?.rateVariableCode) return "单价要素 " + row.pricingConfig.rateVariableCode + " × " + (quantity?.variableName || row.quantityVariableCode);
   return `${row.rateValue ?? "待填写"} 元 / ${unit} × ${quantity?.variableName || "计量要素"}`;
 }
 
@@ -2045,13 +2052,17 @@ async function requestCloseMatrixDialog(done?: () => void): Promise<void> {
 
 function addMatrixRow(): void {
   if (pricingBusy.value) return;
+  if (directFormulaRules.value.length) {
+    ElMessage.warning("当前费目使用“公式直接计算费用”，不能同时配置动态矩阵。请先移除金额公式，再配置矩阵。");
+    return;
+  }
   const quantity = feeQuantityVariableOptions.value[0]?.variableCode || "";
   matrixRows.value.push(createEmptyMatrixRow(matrixColumns.value, {
     sceneId: selectedSceneId.value,
     feeId: selectedFeeId.value,
     ruleCode: generatedPricingCode("RATE"),
     ruleName: `${selectedFee.value?.feeName || "费目"}费率${matrixRows.value.length + 1}`,
-    ruleType: quantity ? "FIXED_RATE" : "FIXED_AMOUNT",
+    ruleType: "FIXED_RATE",
     quantityVariableCode: quantity,
     pricingMode: "TYPED",
     status: "0",
@@ -2084,13 +2095,6 @@ function moveMatrixRow(row: CostLiteRecord, direction: number): void {
   }
   const firstPosition = positions[index];
   const secondPosition = positions[target];
-  const crossedFormula = matrixSourceRules.value.some((item) => item.ruleType === "FORMULA"
-    && compareMatrixExecutionOrder(item, row) * direction > 0
-    && compareMatrixExecutionOrder(item, ordered[target]) * direction < 0);
-  if (crossedFormula) {
-    ElMessage.info("该调整会越过同费目的金额公式，请先在规则明细中明确调整优先级");
-    return;
-  }
   [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
   ordered[index].priority = secondPosition.priority;
   ordered[index].sortNo = secondPosition.sortNo;
@@ -2125,21 +2129,20 @@ function validateMatrixPayload(payload: CostLiteRecord, rowIndex: number): boole
       ElMessage.warning(`第 ${rowIndex + 1} 行请选择计量要素`);
       return false;
     }
-    if (!isStrictFiniteDecimal(payload.pricingConfig?.rateValue)) {
+    if (!payload.pricingConfig?.rateVariableCode && !isStrictFiniteDecimal(payload.pricingConfig?.rateValue)) {
       ElMessage.warning(`第 ${rowIndex + 1} 行请填写固定费率`);
       return false;
     }
-  }
-  if (payload.ruleType === "FIXED_AMOUNT"
-    && !isStrictFiniteDecimal(payload.pricingConfig?.amountValue)) {
-    ElMessage.warning(`第 ${rowIndex + 1} 行请填写固定金额`);
-    return false;
   }
   return true;
 }
 
 async function saveRateMatrix(): Promise<void> {
   if (!selectedSceneId.value || !selectedFeeId.value) return;
+  if (directFormulaRules.value.length && matrixRows.value.length) {
+    ElMessage.error("一个费目只能选一种计价方式。要使用动态矩阵，请先删除当前金额公式，或先移除全部矩阵费率。");
+    return;
+  }
   if (!api().saveRulesBatch || !ruleFingerprint.value) {
     ElMessage.error("当前服务未提供完整的矩阵批量保存能力，请更新轻量平台服务和前端适配器后重试。");
     return;
@@ -2219,7 +2222,7 @@ async function deleteMatrixRow(row: CostLiteRecord): Promise<void> {
 async function openMatrixAdvanced(row: CostLiteRecord): Promise<void> {
   const source = row.sourceRule || row;
   if (source.matrixDetailUnavailable === true) {
-    ElMessage.warning("该规则详情暂时不可用，已保留在高级规则区；请刷新后重试。");
+    ElMessage.warning("该规则详情暂时不可用，不能安全地按矩阵规则修改；请刷新后重试。");
     return;
   }
   // Open the detail first. If the request fails, keep the matrix visible so
@@ -2558,6 +2561,8 @@ const publishRules: FormRules = {
 };
 
 async function runPublishPrecheck(): Promise<void> {
+  if (pricingPathConflict.value) return ElMessage.error("当前费目同时配置了金额公式和动态矩阵，请只保留一种计价方式后再检查发布");
+  if (matrixAdvancedRules.value.length) return ElMessage.error("当前费目仍有待迁移规则，请先处理后发布");
   if (!selectedSceneId.value) return;
   if (pricingDirty.value) { ElMessage.warning("请先保存当前费目的计价修改，再进行发布检查"); return; }
   loading.precheck = true;
@@ -2578,6 +2583,8 @@ async function runPublishPrecheck(): Promise<void> {
 }
 
 function openPublishDialog(): void {
+  if (pricingPathConflict.value) return ElMessage.error("当前费目同时配置了金额公式和动态矩阵，请只保留一种计价方式后再发布");
+  if (matrixAdvancedRules.value.length) return ElMessage.error("当前费目有待迁移规则，请完成迁移后发布");
   if (pricingDirty.value) { ElMessage.warning("请先保存当前费目的计价修改，再发布版本"); return; }
   publishForm.publishDesc = "";
   publishForm.activateNow = true;
@@ -3416,21 +3423,23 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
               <el-button link type="primary" :icon="Setting" v-hasPermi="['cost:lite:variable:write', 'cost:lite:manage']" @click="openFeeVariableDialog(selectedFee)">设置要素</el-button>
             </div>
           </div>
+          <el-alert v-if="pricingPathConflict" class="pricing-path-warning" type="error" :closable="false" title="该费目同时配置了两种计价方式" description="动态矩阵和金额公式只能保留一种。请删除其中一种配置后再发布；当前配置不会被静默合并。" />
           <el-tabs v-model="pricingMode" class="pricing-tabs" :before-leave="() => !pricingBusy">
-            <el-tab-pane label="动态费率表" name="matrix">
-              <el-alert v-if="matrixExcludedVariableCount" class="matrix-safety-note" title="部分要素需通过高级兼容入口维护" type="info" :closable="false">
-                <template #default>{{ matrixExcludedVariableSummary }}。现有配置均保留，可从高级兼容入口维护。</template>
+            <el-tab-pane label="要素匹配单价 × 数量" name="matrix">
+              <el-alert v-if="directFormulaRules.length" class="matrix-safety-note" title="当前费目已使用公式直接计费" type="warning" :closable="false" description="公式会直接给出最终金额，不再通过动态矩阵匹配单价。请先移除全部金额公式，才能添加或保存矩阵费率。" />
+              <el-alert v-if="matrixExcludedVariableCount" class="matrix-safety-note" title="部分要素尚不能作为矩阵条件" type="info" :closable="false">
+                <template #default>{{ matrixExcludedVariableSummary }}。请检查选项是否加载完整、字段类型和条件配置。</template>
               </el-alert>
               <div class="matrix-summary-toolbar">
                 <div class="matrix-summary-heading">
-                  <strong>费率配置</strong>
+                  <strong>动态矩阵：按业务要素匹配单价，再乘计量数量</strong>
                   <span>{{ matrixRows.length }} 条 · {{ matrixColumns.length }} 个条件要素</span>
                   <el-tag v-if="matrixDirty" type="warning" size="small">有未保存修改</el-tag>
                 </div>
                 <div class="matrix-summary-actions">
                   <el-button :icon="Refresh" :disabled="loading.rules || loading.matrix || matrixSaving" title="刷新费率配置" @click="resetPricingDraft" />
                   <el-button :icon="Setting" :disabled="loading.rules || loading.matrix" @click="showRateMatrix">维护动态矩阵</el-button>
-                  <el-button type="primary" :icon="Plus" :disabled="loading.rules || loading.matrix || matrixSaving" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="addMatrixRow(); showRateMatrix()">新增费率</el-button>
+                  <el-button type="primary" :icon="Plus" :disabled="loading.rules || loading.matrix || matrixSaving || directFormulaRules.length > 0" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="addMatrixRow(); showRateMatrix()">新增费率</el-button>
                 </div>
               </div>
               <el-table :data="orderedMatrixRows" size="small" stripe class="matrix-summary-table" empty-text="当前费目暂无费率，点击“新增费率”开始配置">
@@ -3438,7 +3447,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
                   <template #default="{ row }">{{ matrixConditionSummary(row) }}</template>
                 </el-table-column>
                 <el-table-column label="计价方式" width="105">
-                  <template #default="{ row }">{{ row.ruleType === 'FIXED_AMOUNT' ? '固定金额' : '固定费率' }}</template>
+                  <template #default>单价 × 数量</template>
                 </el-table-column>
                 <el-table-column label="费率 / 金额" min-width="150">
                   <template #default="{ row }">{{ matrixPriceSummary(row) }}</template>
@@ -3451,15 +3460,15 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
                 <article v-for="row in orderedMatrixRows" :key="row.ruleId || row.ruleCode" class="matrix-summary-card">
                   <div class="matrix-summary-card-condition">{{ matrixConditionSummary(row) }}</div>
                   <div class="matrix-summary-card-details">
-                    <span>{{ row.ruleType === 'FIXED_AMOUNT' ? '固定金额' : '固定费率' }} · {{ matrixPriceSummary(row) }}</span>
+                    <span>单价 × 数量 · {{ matrixPriceSummary(row) }}</span>
                     <el-tag :type="String(row.status) === '1' ? 'info' : 'success'" size="small">{{ String(row.status) === '1' ? '停用' : '启用' }}</el-tag>
                   </div>
                 </article>
               </div>
               <el-empty v-else class="matrix-summary-empty" description="当前费目暂无费率，点击“新增费率”开始配置" :image-size="48" />
-              <p class="matrix-summary-note">匹配条件和值以业务名称显示；同列多选任一命中，不同要素同时满足。</p>
+              <p class="matrix-summary-note">匹配条件和值以业务名称显示；同列多选任一命中，不同要素同时满足。公式直接计费请切换到“公式直接计算最终金额”。</p>
             </el-tab-pane>
-            <el-tab-pane label="金额公式" name="formula">
+            <el-tab-pane label="公式直接计算最终金额" name="formula">
               <FeePricingFormula
                 ref="feeFormulaEditor"
                 :key="String(selectedFeeId)"
@@ -3473,25 +3482,17 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
                 :option-map="variableOptionMap"
                 :option-loading="variableOptionLoading"
                 :fingerprint="ruleFingerprint"
-                :blocked="matrixDirty || loading.rules || (Boolean(api().getRulesBatch) && !ruleFingerprint)"
-                :blocked-reason="loading.rules ? '正在加载当前费目计价配置，请稍候。' : (Boolean(api().getRulesBatch) && !ruleFingerprint) ? '计价配置尚未成功加载，请刷新当前费目后继续维护。' : undefined"
+                :blocked="matrixDirty || loading.rules || (Boolean(api().getRulesBatch) && !ruleFingerprint) || matrixPricingRules.length > 0"
+                :blocked-reason="loading.rules ? '正在加载当前费目计价配置，请稍候。' : (Boolean(api().getRulesBatch) && !ruleFingerprint) ? '计价配置尚未成功加载，请刷新当前费目后继续维护。' : matrixPricingRules.length > 0 ? '动态矩阵中仍有费率规则，请先删除并保存全部矩阵费率，再使用公式直接计费。' : undefined"
                 @saved="formulaPricingSaved"
                 @assets="refreshFormulaAssets"
                 @options="handleConditionOptionSearch"
-                @advanced="openMatrixAdvanced"
+                @remove="deleteRule"
+
               />
             </el-tab-pane>
           </el-tabs>
-          <el-collapse class="pricing-legacy">
-            <el-collapse-item :title="`高级兼容：历史规则与执行配置（${matrixAdvancedRules.length}）`" name="legacy">
-              <el-alert title="历史阶梯、复杂条件和公式原样保留。费率表与金额公式共同参与当前费目计价，切换页签不会替换或停用其他配置。" type="info" :closable="false" />
-              <article v-for="rule in matrixAdvancedRules" :key="rule.ruleId" class="rule-row">
-                <div class="rule-row-main"><div class="rule-heading"><strong>{{ rule.ruleName || rule.ruleCode }}</strong><el-tag size="small">{{ ruleTypeText(rule.ruleType) }}</el-tag></div><small class="rule-meta">优先级 {{ rule.priority ?? 0 }} · 同级顺序 {{ rule.sortNo ?? 0 }} · {{ String(rule.status) === '1' ? '停用' : '启用' }}</small></div>
-                <div class="rule-row-actions"><el-button link @click="openMatrixAdvanced(rule)">高级维护</el-button><el-button link type="danger" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="deleteRule(rule)">删除</el-button></div>
-              </article>
-              <el-button class="legacy-add-button" plain :icon="Plus" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="openRuleDialog()">新增高级兼容规则</el-button>
-            </el-collapse-item>
-          </el-collapse>
+          <el-alert v-if="matrixAdvancedRules.length" type="error" :closable="false" title="当前费目有待迁移规则" :description="matrixAdvancedRules.map(rule => rule.ruleName || rule.ruleCode).join('、') + '。这些规则不能由当前矩阵无损表达，请先完成迁移再发布；不会静默忽略。'" />
         </div>
       </section>
     </main>
@@ -3692,8 +3693,8 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
         @copy="copyMatrixRow"
         @remove="deleteMatrixRow"
         @move="moveMatrixRow"
-        @advanced="openMatrixAdvanced"
-        @advanced-rule="openMatrixAdvanced"
+
+
       />
       <template #footer>
         <el-button @click="requestCloseMatrixDialog()">取消</el-button>
@@ -3990,155 +3991,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
       <template #footer><el-button @click="groupEditorVisible = false">取消</el-button><el-button type="primary" :loading="loading.saving" v-hasPermi="['cost:lite:group:write', 'cost:lite:manage']" @click="saveVariableGroup">保存</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="ruleDialogVisible" :title="ruleForm.ruleId ? '编辑费率规则' : '新增费率规则'" width="980px" destroy-on-close>
-      <el-form ref="ruleFormRef" :model="ruleForm" :rules="ruleRules" label-width="96px">
-        <div class="dialog-grid rule-base-grid">
-          <el-form-item label="规则编码" prop="ruleCode"><el-input v-model="ruleForm.ruleCode" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></el-form-item>
-          <el-form-item label="规则名称" prop="ruleName"><el-input v-model="ruleForm.ruleName" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></el-form-item>
-          <el-form-item label="规则类型" prop="ruleType">
-            <el-select v-model="ruleForm.ruleType" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @change="handleRuleTypeChange">
-              <el-option v-for="item in dictOptions('cost_rule_type')" :key="item.value" :label="item.label" :value="item.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="优先级"><el-input-number v-model="ruleForm.priority" :min="0" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></el-form-item>
-          <el-form-item label="定价模式">
-            <el-select v-model="ruleForm.pricingMode" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @change="syncGroupedPricingConfig">
-              <el-option label="统一定价" value="TYPED" />
-              <el-option label="按条件组定价" value="GROUPED" />
-            </el-select>
-          </el-form-item>
-          <el-form-item v-if="['FIXED_RATE','TIER_RATE'].includes(ruleForm.ruleType)" label="计量要素（单选）"><el-select v-model="ruleForm.quantityVariableCode" filterable v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']"><el-option v-for="item in feeQuantityVariableOptions" :key="item.variableCode" :label="`${item.variableName} (${item.variableCode})`" :value="item.variableCode" /></el-select></el-form-item>
-          <el-form-item v-if="ruleForm.ruleType === 'FIXED_RATE' && ruleForm.pricingMode !== 'GROUPED'" label="费率"><el-input-number v-model="ruleForm.pricingConfig.rateValue" :precision="6" :min="0" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></el-form-item>
-          <el-form-item v-if="ruleForm.ruleType === 'FIXED_AMOUNT' && ruleForm.pricingMode !== 'GROUPED'" label="固定金额"><el-input-number v-model="ruleForm.pricingConfig.amountValue" :precision="2" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></el-form-item>
-          <el-form-item v-if="ruleForm.ruleType === 'FORMULA'" label="公式编码"><el-select v-model="ruleForm.amountFormulaCode" clearable filterable v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']"><el-option v-for="item in formulaOptions" :key="item.formulaCode" :label="`${item.formulaName || item.formulaCode} (${item.formulaCode})`" :value="item.formulaCode" /></el-select></el-form-item>
-          <el-form-item v-if="ruleForm.ruleType === 'FORMULA'" label="手写公式" class="span-2"><JsonEditor v-model="ruleForm.amountFormula" lang="javascript" :rows="3" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></el-form-item>
-          <el-form-item label="条件逻辑">
-            <el-select v-model="ruleForm.conditionLogic" :disabled="ruleForm.pricingMode === 'GROUPED'" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']">
-              <el-option v-for="item in dictOptions('cost_rule_condition_logic')" :key="item.value" :label="item.label" :value="item.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="状态">
-            <el-select v-model="ruleForm.status" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']">
-              <el-option v-for="item in dictOptions('cost_rule_status')" :key="item.value" :label="item.label" :value="item.value" />
-            </el-select>
-          </el-form-item>
-        </div>
-      </el-form>
 
-      <div class="editor-section condition-editor">
-        <div class="editor-section-header">
-          <div>
-            <strong>条件组合</strong>
-            <span class="condition-group-note">组内条件为“且”，组间逻辑：{{ dictLabel('cost_rule_condition_logic', ruleForm.pricingMode === 'GROUPED' ? 'OR' : ruleForm.conditionLogic) }}</span>
-          </div>
-          <div class="editor-actions">
-            <el-button :icon="Plus" size="small" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="addCondition">添加条件</el-button>
-            <el-button type="primary" :icon="Plus" size="small" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="addConditionGroup">添加条件组</el-button>
-          </div>
-        </div>
-        <el-alert
-          v-if="!feeVariableOptions.length"
-          title="当前费目尚未设置要素，规则条件和计量要素不会从整个场景变量池中自动放开。请先点击“设置要素”。"
-          type="warning"
-          :closable="false"
-          show-icon
-        />
-        <div v-if="conditionGroups.length" class="condition-groups">
-          <section v-for="group in conditionGroups" :key="group.groupNo" class="condition-group">
-            <div class="condition-group-header">
-              <div>
-                <strong>条件组 {{ group.groupNo }}</strong>
-                <el-tag size="small" effect="plain">{{ group.items.length }} 条条件</el-tag>
-              </div>
-              <div class="editor-actions">
-                <el-button link :icon="Plus" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="addCondition(group.groupNo)">添加条件</el-button>
-                <el-button link type="danger" :icon="Delete" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="removeConditionGroup(group.groupNo)">删除条件组</el-button>
-              </div>
-            </div>
-            <el-table :data="group.items" size="small" border>
-              <el-table-column label="要素" min-width="230">
-                <template #default="{ row }">
-                  <el-select v-model="row.condition.variableCode" filterable v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @change="handleConditionVariableChange(row.condition, $event)">
-                    <el-option v-for="item in feeVariableOptions" :key="item.variableCode" :label="`${item.variableName} (${item.variableCode})`" :value="item.variableCode" />
-                  </el-select>
-                </template>
-              </el-table-column>
-              <el-table-column label="操作符" width="160">
-                <template #default="{ row }">
-                  <el-select v-model="row.condition.operatorCode" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @change="handleConditionOperatorChange(row.condition, $event)">
-                    <el-option v-for="item in conditionOperatorOptions(row.condition.variableCode)" :key="item.value" :label="item.label" :value="item.value" />
-                  </el-select>
-                </template>
-              </el-table-column>
-              <el-table-column label="比较值" min-width="190">
-                <template #default="{ row }">
-                  <ConditionValueEditor
-                    v-model="row.condition.compareValue"
-                    :operator-code="row.condition.operatorCode"
-                    :variable-meta="variableMetaMap[row.condition.variableCode] || {}"
-                    :dict-options-map="dictionaryOptions"
-                    :options="variableOptionMap[String(row.condition.variableCode || '')] || []"
-                    :options-loading="Boolean(variableOptionLoading[String(row.condition.variableCode || '')])"
-                    v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']"
-                    @search-options="handleConditionOptionSearch(variableMetaMap[row.condition.variableCode], $event)"
-                  />
-                </template>
-              </el-table-column>
-              <el-table-column label="操作" width="64">
-                <template #default="{ $index }"><el-button link type="danger" :icon="Delete" title="删除条件" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="removeConditionFromGroup(group.groupNo, $index)" /></template>
-              </el-table-column>
-            </el-table>
-          </section>
-        </div>
-        <el-empty v-else description="暂无条件组，点击“添加条件”开始配置" :image-size="54" />
-      </div>
-
-      <div v-if="['FIXED_RATE', 'FIXED_AMOUNT'].includes(ruleForm.ruleType) && ruleForm.pricingMode === 'GROUPED'" class="editor-section">
-        <div class="editor-section-header"><strong>条件组定价</strong><span class="condition-group-note">每个条件组单独配置{{ ruleForm.ruleType === 'FIXED_RATE' ? '费率' : '金额' }}</span></div>
-        <el-table :data="groupPricingRows" size="small" border class="group-pricing-table">
-          <el-table-column prop="groupNo" label="条件组" width="100" />
-          <el-table-column prop="conditionCount" label="条件数" width="100" />
-          <el-table-column :label="ruleForm.ruleType === 'FIXED_RATE' ? '费率' : '固定金额'" min-width="220">
-            <template #default="{ row }">
-              <el-input-number
-                :model-value="row.value"
-                :precision="ruleForm.ruleType === 'FIXED_RATE' ? 6 : 2"
-                :min="0"
-                :controls="false"
-                v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']"
-                @update:model-value="setGroupPricingValue(row.groupNo, $event)"
-              />
-            </template>
-          </el-table-column>
-        </el-table>
-      </div>
-
-      <div v-if="ruleForm.ruleType === 'TIER_RATE'" class="editor-section">
-        <div class="editor-section-header"><strong>阶梯费率</strong><el-button :icon="Plus" size="small" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="addTier">添加阶梯</el-button></div>
-        <el-table :data="ruleForm.tiers" size="small" border>
-          <el-table-column prop="tierNo" label="#" width="52" />
-          <el-table-column label="起始值"><template #default="{ row }"><el-input-number v-model="row.startValue" :controls="false" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></template></el-table-column>
-          <el-table-column label="截止值"><template #default="{ row }"><el-input-number v-model="row.endValue" :controls="false" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></template></el-table-column>
-          <el-table-column label="费率"><template #default="{ row }"><el-input-number v-model="row.rateValue" :precision="6" :min="0" :controls="false" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></template></el-table-column>
-          <el-table-column label="区间" width="190"><template #default="{ row }"><el-select v-model="row.intervalMode" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']"><el-option v-for="item in dictOptions('cost_rule_interval_mode')" :key="item.value" :label="item.label" :value="item.value" /></el-select></template></el-table-column>
-          <el-table-column label="操作" width="64"><template #default="{ $index }"><el-button link type="danger" :icon="Delete" title="删除阶梯" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="removeTier($index)" /></template></el-table-column>
-        </el-table>
-      </div>
-      <div class="editor-section rule-preview-input">
-        <div class="editor-section-header">
-          <div>
-            <strong>规则试算样例</strong>
-            <span class="condition-group-note">按变量编码填写输入值；保存规则前可先验证条件组、计量值和金额。</span>
-          </div>
-        </div>
-        <JsonEditor
-          v-model="rulePreviewInputJson"
-          :rows="4"
-          placeholder='例如：{"tradeType":"OUT","quantity":1}'
-        />
-      </div>
-      <template #footer><el-button :icon="View" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="previewRule">预览</el-button><el-button @click="ruleDialogVisible = false">取消</el-button><el-button type="primary" :loading="loading.saving" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="saveRule">保存</el-button></template>
-    </el-dialog>
 
     <el-dialog
       v-model="formulaDialogVisible"
@@ -4333,7 +4186,17 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
     </el-dialog>
 
     <el-dialog v-model="detailVisible" :title="detailTitle" width="760px">
-      <div class="json-detail"><Warning v-if="detailTitle === '发布检查'" class="detail-icon" /><JsonEditor :model-value="detailJson" :title="detailTitle" readonly :rows="18" /></div>
+      <div v-if="detailTitle === '发布检查'">
+        <el-alert :type="detailJson.publishable ? 'success' : 'error'" :title="detailJson.publishable ? '发布检查通过' : '发布检查未通过，请处理以下问题'" :closable="false" show-icon />
+        <section v-for="(item, index) in (detailJson.blockingItems || [])" :key="'block-' + index" style="margin-top: 14px; padding: 12px; background: #fef0f0; border-radius: 4px">
+          <strong>{{ item.title || '发布阻断' }}</strong>
+          <p style="margin: 8px 0; white-space: pre-wrap">{{ item.message }}</p>
+          <p v-if="item.code === 'SCENE_DISABLED'" style="margin: 8px 0">处理方式：关闭弹窗，在左侧场景的“编辑”中将状态改为“正常”，保存后重新检查。</p>
+        </section>
+        <el-alert v-for="(item, index) in (detailJson.warningItems || [])" :key="'warning-' + index" type="warning" :title="item.title || '提醒'" :description="item.message" :closable="false" style="margin-top: 12px" />
+        <el-collapse style="margin-top: 16px"><el-collapse-item title="完整检查数据（技术详情）" name="raw"><JsonEditor :model-value="detailJson" title="发布检查" readonly :rows="18" /></el-collapse-item></el-collapse>
+      </div>
+      <div v-else class="json-detail"><JsonEditor :model-value="detailJson" :title="detailTitle" readonly :rows="18" /></div>
     </el-dialog>
 
     <el-dialog v-model="simulationLogDialogVisible" title="试算明细" width="min(1120px, 96vw)" top="4vh" class="simulation-log-dialog">

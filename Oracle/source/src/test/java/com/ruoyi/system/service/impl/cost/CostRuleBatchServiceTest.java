@@ -184,7 +184,7 @@ class CostRuleBatchServiceTest {
 
     @Test
     void batchRetainsAbsentAdvancedRulesAndReturnsFullGraph() {
-        jdbc.update("insert into cost_rule values(100,10,20,'advanced','FORMULA','{}','0',0)");
+        jdbc.update("insert into cost_rule values(100,10,20,'advanced','TIER_RATE','{}','0',0)");
         jdbc.update("insert into test_condition values(100,'day','BETWEEN','2026-10-20,2026-10-20','1')");
         CostRuleBatchVo before = service.selectRuleBatch(10L, 20L);
         CostRuleBatchSaveBo request = batch(fixed("new_rate", "3"));
@@ -196,6 +196,53 @@ class CostRuleBatchServiceTest {
         assertEquals("1", retained.getConditions().get(0).getStatus());
         assertNotEquals(before.getFingerprint(), saved.getFingerprint());
         assertEquals(saved.getFingerprint(), service.selectRuleBatch(10L, 20L).getFingerprint());
+    }
+
+    @Test
+    void matrixAndDirectFormulaPricingCannotBeMixedOnOneFee() {
+        service.saveRuleBatch(batch(fixed("matrix_rate", "3")));
+        CostRuleSaveBo formula = new CostRuleSaveBo();
+        formula.setSceneId(10L);
+        formula.setFeeId(20L);
+        formula.setRuleCode("direct_formula");
+        formula.setRuleType("FORMULA");
+        formula.setStatus("0");
+        formula.setPricingConfig(Collections.emptyMap());
+
+        assertThrows(ServiceException.class, () -> service.insertRule(formula));
+        assertThrows(ServiceException.class, () -> service.saveRuleBatch(batch(fixed("matrix_rate_2", "4"), formula)));
+        assertEquals(1, countRules());
+    }
+
+    @Test
+    void fixedRateCanUseABoundNumericFormulaElementAsItsUnitPrice() {
+        CostVariable quantity = numericVariable(30L, "quantity", "INPUT", null);
+        CostVariable computedPrice = numericVariable(31L, "computedPrice", "FORMULA", "V.basePrice * 1.1");
+        CostVariable basePrice = numericVariable(32L, "basePrice", "INPUT", null);
+        when(variables.selectCount(any(Wrapper.class))).thenReturn(1L);
+        when(variables.selectOne(any(Wrapper.class))).thenReturn(quantity, quantity, quantity, computedPrice, computedPrice);
+        when(variables.selectList(any(Wrapper.class))).thenReturn(Arrays.asList(quantity, computedPrice, basePrice));
+        when(relations.selectCount(any(Wrapper.class))).thenReturn(1L);
+        ICostExpressionService expressions = context.getBean(ICostExpressionService.class);
+        when(expressions.extractReferencedCodes(eq("V.basePrice * 1.1"), anySet()))
+                .thenReturn(Collections.singleton("basePrice"));
+
+        CostRuleSaveBo rule = new CostRuleSaveBo();
+        rule.setSceneId(10L);
+        rule.setFeeId(20L);
+        rule.setRuleCode("computed_price_rate");
+        rule.setRuleType("FIXED_RATE");
+        rule.setStatus("0");
+        rule.setQuantityVariableCode("quantity");
+        Map<String, Object> pricing = new java.util.LinkedHashMap<>();
+        pricing.put("rateValue", BigDecimal.ZERO);
+        pricing.put("rateVariableCode", "computedPrice");
+        rule.setPricingConfig(pricing);
+
+        service.saveRuleBatch(batch(rule));
+
+        assertEquals(2, jdbc.queryForObject("select count(*) from test_fee_variable_rel where source_type='RULE_DERIVED'", Integer.class));
+        assertEquals(1, jdbc.queryForObject("select count(*) from test_fee_variable_rel where variable_id=31 and relation_type='FORMULA_INPUT'", Integer.class));
     }
 
     @Test
@@ -357,6 +404,17 @@ class CostRuleBatchServiceTest {
         condition.setOperatorCode("EQ");
         condition.setCompareValue(date);
         return condition;
+    }
+
+    private CostVariable numericVariable(Long id, String code, String sourceType, String formulaExpr) {
+        CostVariable variable = new CostVariable();
+        variable.setVariableId(id);
+        variable.setVariableCode(code);
+        variable.setVariableType("NUMBER");
+        variable.setDataType("NUMBER");
+        variable.setSourceType(sourceType);
+        variable.setFormulaExpr(formulaExpr);
+        return variable;
     }
 
     private CostRuleBatchSaveBo batch(CostRuleSaveBo... rows) {

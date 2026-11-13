@@ -51,20 +51,22 @@
         <template #default="{ row }">
           <el-select v-model="row.ruleType" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @change="emit('change', row)">
             <el-option label="单价 × 数量" value="FIXED_RATE" />
-            <el-option label="固定金额" value="FIXED_AMOUNT" />
           </el-select>
           <FeePrerequisiteEditor :model-value="row.pricingConfig" :fees="feeOptions" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @update:model-value="value => setPrerequisites(row, value)" />
         </template>
       </el-table-column>
-      <el-table-column label="单价 / 金额（元）" width="170">
+      <el-table-column label="单价（元）" width="170">
         <template #default="{ row }">
-          <el-input-number :model-value="priceValue(row)" :precision="row.ruleType === 'FIXED_RATE' ? 6 : 2" :min="0" :controls="false" placeholder="必填" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @update:model-value="setPriceValue(row, $event)" />
+          <el-input-number v-if="!row.pricingConfig?.rateVariableCode" :model-value="priceValue(row)" :precision="6" :min="0" :controls="false" placeholder="固定单价" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @update:model-value="setPriceValue(row, $event)" />
+          <span v-else class="rate-matrix-muted">单价来自：{{ quantityVariables.find(item => item.variableCode === row.pricingConfig?.rateVariableCode)?.variableName || row.pricingConfig.rateVariableCode }}</span>
+          <el-select :model-value="row.pricingConfig?.rateVariableCode || ''" clearable placeholder="使用绑定数值要素作为单价" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @update:model-value="value => { row.pricingConfig = { ...row.pricingConfig, rateVariableCode: value }; if (value && row.rateValue == null) row.rateValue = 0; emit('change', row); }">
+            <el-option v-for="variable in quantityVariables" :key="variable.variableCode" :label="variable.variableName || variable.variableCode" :value="variable.variableCode" />
+          </el-select>
         </template>
       </el-table-column>
       <el-table-column label="计量要素" width="170">
         <template #default="{ row }">
-          <span v-if="row.ruleType === 'FIXED_AMOUNT'" class="rate-matrix-muted">每次固定金额</span>
-          <el-select v-else v-model="row.quantityVariableCode" filterable placeholder="请选择计量" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @change="emit('change', row)">
+          <el-select v-model="row.quantityVariableCode" filterable placeholder="请选择计量数量要素" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @change="emit('change', row)">
             <el-option v-for="variable in quantityVariables" :key="variable.variableCode" :label="variable.variableName || variable.variableCode" :value="variable.variableCode" />
             <el-option v-if="row.quantityVariableCode && !quantityVariables.some(item => item.variableCode === row.quantityVariableCode)" :label="String(row.quantityVariableCode)" :value="row.quantityVariableCode" />
           </el-select>
@@ -76,7 +78,6 @@
       <el-table-column fixed="right" label="操作" width="140">
         <template #default="{ row }">
           <el-button link type="primary" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="emit('copy', row)">复制</el-button>
-          <el-button v-if="showTechnical" link @click="emit('advanced', row)">详细</el-button>
           <el-button link type="danger" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="emit('remove', row)">删除</el-button>
         </template>
       </el-table-column>
@@ -98,14 +99,7 @@
       </el-config-provider>
     </div>
     <p class="rate-matrix-execution-note">按匹配顺序执行：优先级由高到低，同级顺序由小到大。上移、下移会保存为实际执行顺序；是否只取首条由费目的命中策略决定。</p>
-    <el-collapse v-if="advancedRules.length" class="rate-matrix-advanced">
-      <el-collapse-item :title="'兼容规则（' + advancedRules.length + '）'">
-        <p class="rate-matrix-muted">以下规则含复杂条件、停用条件、失效选项或其他高级配置，保留原执行方式。费率表保存不会覆盖这些规则。</p>
-        <div class="rate-matrix-advanced__list">
-          <el-button v-for="rule in advancedRules" :key="rule.ruleId || rule.ruleCode" plain size="small" @click="emit('advanced-rule', rule)">{{ rule.ruleName || rule.ruleCode }}</el-button>
-        </div>
-      </el-collapse-item>
-    </el-collapse>
+    <el-alert v-if="advancedRules.length" title="存在待迁移规则，请先完成迁移" type="error" :closable="false" />
   </div>
 </template>
 
@@ -209,14 +203,13 @@ function matrixTypeLabel(column: MatrixColumn): string {
   return ({ option: "可多选，任一匹配", boolean: "是 / 否", number: "数值条件", text: "文本等于", date: "日期条件", datetime: "日期时间条件", time: "每日时刻条件" } as Record<string, string>)[column.matrixType || ""] || "条件";
 }
 function priceValue(row: MatrixRow): number | undefined {
-  const value = row.ruleType === "FIXED_AMOUNT" ? row.amountValue : row.rateValue;
+  const value = row.rateValue;
   if (value === undefined || value === null || value === "") return undefined;
   const number = Number(value);
   return Number.isFinite(number) ? number : undefined;
 }
 function setPriceValue(row: MatrixRow, value: number | undefined): void {
-  if (row.ruleType === "FIXED_AMOUNT") row.amountValue = value;
-  else row.rateValue = value;
+  row.rateValue = value;
   emit("change", row);
 }
 </script>

@@ -523,3 +523,8 @@ Oracle Jar 内置 MyBatis 方言适配，会将母体 Mapper 使用的 `LIMIT`�
 - 本目录不包含真实数据库密码、Token、钱包文件、客户数据或运行日志。
 - Jar 加密暂不启用；请通过网络隔离、鉴权 Token、文件权限和部署平台控制运行端访问。
 - 不要提交 `target/`、`node_modules/`、`dist/`、`*.log` 或业务项目源码。
+
+
+## 空库一次性初始化
+
+新部署只执行对应数据库的 sql/cost-lite-init.sql 一次，包含配置、字典、试算和正式核算全部表，不写入场景、费目、要素、计价规则或业务样本；无需再执行拆分 schema 或 migration 文件。正式页面需设置 cost.lite.formal-enabled=true。

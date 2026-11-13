@@ -545,3 +545,8 @@ curl -H "X-Cost-Lite-Token: $ADMIN_TOKEN" \
 ### 业务系统字典不一致
 
 先确认变量的 `optionSourceType`：轻量平台字典使用 `PLATFORM_DICT` 和 `cost_*` 字典；宿主小字典使用 `BUSINESS_DICT`；国家地区、货名、港口等使用 `BUSINESS_MASTER`。业务类型必须填写宿主定义的 `optionSourceCode`，并提供 `CostLiteOptionProvider`；不要把宿主字典表或大数据表复制到轻量库，也不要修改规则中已经保存的业务编码。
+
+
+## 空库一次性初始化
+
+新部署只执行对应数据库的 sql/cost-lite-init.sql 一次，包含配置、字典、试算和正式核算全部表，不写入场景、费目、要素、计价规则或业务样本；无需再执行拆分 schema 或 migration 文件。正式页面需设置 cost.lite.formal-enabled=true。

@@ -133,6 +133,9 @@ public class FeeExecutionViewAssembler {
 
     private String buildPricingStepSummary(String unitCode, PricingResult pricingResult) {
         String pricingSource = pricingResult.pricingExplain == null ? "" : stringValue(pricingResult.pricingExplain.get("pricingSource"));
+        if ("FORMULA".equals(pricingSource)) {
+            return String.format(Locale.ROOT, "公式直接计算费用，结果 %s 元，不再乘计费数量", pricingResult.amountValue);
+        }
         if (RULE_TYPE_FIXED_AMOUNT.equals(pricingSource) || "FIXED_AMOUNT".equals(pricingSource) || "元".equals(unitCode)) {
             return String.format(Locale.ROOT, "计价单位 %s，按固定金额计价，结果 %s 元", firstNonBlank(unitCode, "元"), pricingResult.amountValue);
         }

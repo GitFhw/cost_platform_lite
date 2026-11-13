@@ -21,14 +21,21 @@ public class UnitPriceNode implements PricingNode {
         String ruleType = context.rule.ruleType;
         if (RULE_TYPE_FIXED_RATE.equals(ruleType)) {
             BigDecimal unitPrice = support.resolveGroupedPricingValue(context.rule, "rateValue");
-            result.unitPrice = support.defaultZero(unitPrice).setScale(6, RoundingMode.HALF_UP);
+            String rateVariableCode = String.valueOf(context.rule.pricingConfig.getOrDefault("rateVariableCode", "")).trim();
+            if (!rateVariableCode.isEmpty()) {
+                unitPrice = support.toBigDecimal(context.variableValues.get(rateVariableCode));
+                if (unitPrice == null) throw new ServiceException("单价要素缺失或不是有效数字：" + rateVariableCode);
+                explain.put("rateVariableCode", rateVariableCode);
+            }
+            if (unitPrice == null) throw new ServiceException("固定费率未配置有效单价");
+            result.unitPrice = unitPrice.setScale(6, RoundingMode.HALF_UP);
             explain.put("pricingSource", "FIXED_RATE");
             return;
         }
         if (RULE_TYPE_FIXED_AMOUNT.equals(ruleType)) {
             BigDecimal amountValue = support.resolveGroupedPricingValue(context.rule, "amountValue");
             BigDecimal computed = support.defaultZero(amountValue).setScale(2, RoundingMode.HALF_UP);
-            result.unitPrice = computed.setScale(6, RoundingMode.HALF_UP);
+            result.unitPrice = null;
             result.amountValue = computed;
             explain.put("pricingSource", "FIXED_AMOUNT");
             return;
@@ -38,8 +45,10 @@ public class UnitPriceNode implements PricingNode {
             String expression = formula.formulaExpr;
             Object amountValue = support.evaluateExpression(expression,
                     support.mergeContext(context.baseContext, context.variableValues, context.feeResultContext));
-            BigDecimal computed = support.defaultZero(support.toBigDecimal(amountValue)).setScale(2, RoundingMode.HALF_UP);
-            result.unitPrice = computed.setScale(6, RoundingMode.HALF_UP);
+            BigDecimal numericAmount = support.toBigDecimal(amountValue);
+            if (numericAmount == null) throw new ServiceException("费用公式必须返回有效数字：" + formula.formulaCode);
+            BigDecimal computed = numericAmount.setScale(2, RoundingMode.HALF_UP);
+            result.unitPrice = null;
             result.amountValue = computed;
             explain.put("pricingSource", "FORMULA");
             explain.put("formula", expression);
@@ -50,7 +59,14 @@ public class UnitPriceNode implements PricingNode {
         }
         if (RULE_TYPE_TIER_RATE.equals(ruleType)) {
             BigDecimal unitPrice = context.tier == null ? BigDecimal.ZERO : support.defaultZero(context.tier.rateValue);
-            result.unitPrice = support.defaultZero(unitPrice).setScale(6, RoundingMode.HALF_UP);
+            String rateVariableCode = String.valueOf(context.rule.pricingConfig.getOrDefault("rateVariableCode", "")).trim();
+            if (!rateVariableCode.isEmpty()) {
+                unitPrice = support.toBigDecimal(context.variableValues.get(rateVariableCode));
+                if (unitPrice == null) throw new ServiceException("单价要素缺失或不是有效数字：" + rateVariableCode);
+                explain.put("rateVariableCode", rateVariableCode);
+            }
+            if (unitPrice == null) throw new ServiceException("固定费率未配置有效单价");
+            result.unitPrice = unitPrice.setScale(6, RoundingMode.HALF_UP);
             explain.put("pricingSource", "TIER_RATE");
             explain.put("tierNo", context.tier == null ? null : context.tier.tierNo);
             explain.put("tierRange", context.tier == null ? null : context.tier.buildRangeSummary());

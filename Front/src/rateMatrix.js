@@ -12,7 +12,7 @@ export const MATRIX_WILDCARD_VALUE = "__ALL__";
 export const MATRIX_OPTION_LIMIT = 100;
 export const MATRIX_WILDCARD_OPERATOR = "ALL";
 
-const MATRIX_RULE_TYPES = new Set(["FIXED_RATE", "FIXED_AMOUNT"]);
+const MATRIX_RULE_TYPES = new Set(["FIXED_RATE"]);
 const DECIMAL_PATTERN = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
 function normalized(value) {
@@ -377,7 +377,7 @@ export function createEmptyMatrixRow(columns = [], seed = {}) {
     ruleId: seed.ruleId,
     ruleCode: seed.ruleCode || "",
     ruleName: seed.ruleName || "",
-    ruleType: normalized(seed.ruleType) === "FIXED_AMOUNT" ? "FIXED_AMOUNT" : "FIXED_RATE",
+    ruleType: MATRIX_RULE_TYPES.has(normalized(seed.ruleType)) ? normalized(seed.ruleType) : "FIXED_RATE",
     pricingMode: seed.pricingMode || "TYPED",
     priority: Number(seed.priority ?? 100),
     sortNo: Number(seed.sortNo ?? 10),
@@ -419,14 +419,16 @@ export function matrixRowToRulePayload(row, columns = [], context = {}) {
   const payload = { ...clone(source), ...clone(row), ...clone(context) };
   ["cells", "sourceRule", "rateValue", "amountValue"].forEach((key) => delete payload[key]);
   payload.ruleId = row?.ruleId ?? source.ruleId;
-  payload.ruleType = normalized(row?.ruleType || source.ruleType) === "FIXED_AMOUNT" ? "FIXED_AMOUNT" : "FIXED_RATE";
+  payload.ruleType = normalized(row?.ruleType || source.ruleType);
+  if (!MATRIX_RULE_TYPES.has(payload.ruleType)) throw new Error("动态矩阵只支持按要素匹配单价×数量；直接计算费用请在“金额公式”中配置");
+  payload.amountFormulaCode = "";
   payload.pricingMode = "TYPED";
   payload.conditionLogic = "AND";
   payload.priority = Number(row?.priority ?? source.priority ?? 100);
   payload.sortNo = Number(row?.sortNo ?? source.sortNo ?? 10);
   payload.status = row?.status ?? source.status ?? "0";
   payload.pricingConfig = { ...(clone(source.pricingConfig) || {}), ...(clone(row?.pricingConfig) || {}) };
-  const priceKey = payload.ruleType === "FIXED_RATE" ? "rateValue" : "amountValue";
+  const priceKey = "rateValue";
   // 清空输入必须交给必填校验，不能回退为来源规则中的旧价格。
   if (Object.prototype.hasOwnProperty.call(row || {}, priceKey)) payload.pricingConfig[priceKey] = row[priceKey];
 
@@ -575,9 +577,13 @@ export function validateMatrixRows(rows = [], columns = []) {
   const rowList = Array.isArray(rows) ? rows : [];
   const columnList = Array.isArray(columns) ? columns : [];
   rowList.forEach((row, index) => {
-    const price = normalized(row?.ruleType) === "FIXED_AMOUNT" ? row?.amountValue : row?.rateValue;
+    if (!MATRIX_RULE_TYPES.has(normalized(row?.ruleType))) {
+      errors.push({ code: "UNSUPPORTED_MATRIX_RULE_TYPE", rowIndexes: [index], message: "第 " + (index + 1) + " 行不是动态矩阵支持的计价方式，请在“金额公式”中直接配置公式计费。" });
+      return;
+    }
+    const price = row?.rateValue;
     const priceNumber = typeof price === "number" ? price : Number(String(price ?? "").trim());
-    if (row?.sourceRule && (price === undefined || price === null || String(price).trim() === "" || !Number.isFinite(priceNumber))) {
+    if (!row?.pricingConfig?.rateVariableCode && row?.sourceRule && (price === undefined || price === null || String(price).trim() === "" || !Number.isFinite(priceNumber))) {
       errors.push({ code: "INVALID_PRICE", rowIndexes: [index], message: "第 " + (index + 1) + " 行必须填写有效的计费金额或单价。" });
     }
     for (const field of ["priority", "sortNo"]) {

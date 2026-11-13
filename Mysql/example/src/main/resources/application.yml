@@ -22,7 +22,7 @@ cost:
     auth-enabled: false
     operator: ${COST_LITE_OPERATOR:lite-example}
     persist-billing-log: true
-    formal-enabled: false
+    formal-enabled: true
     open-api-enabled: false
     plugin-enabled: false
     dictionary:

@@ -125,6 +125,7 @@ function formatValue(value: unknown): string {
 }
 
 function formatAmount(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "-";
   const amount = Number(value);
   return Number.isFinite(amount) ? amount.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 6 }) : "-";
 }

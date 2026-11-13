@@ -25,6 +25,7 @@ const emit = defineEmits<{
   advanced: [rule: CostLiteRecord];
   options: [variable: CostLiteRecord, keyword: string];
   assets: [];
+  remove: [rule: CostLiteRecord];
 }>();
 const formulaRules = computed(() => props.rules.filter((rule) => rule.ruleType === "FORMULA"));
 const selection = ref("");
@@ -191,7 +192,7 @@ function payload(): CostLiteRecord {
     status: draft.status,
     amountFormulaCode: assetMode.value === "existing" ? draft.amountFormulaCode : "",
     amountFormula: "",
-    quantityVariableCode: source.value.quantityVariableCode || "",
+    quantityVariableCode: "",
     pricingConfig: source.value.pricingConfig || {},
     conditions: draft.conditions.map((condition: CostLiteRecord, index: number) => ({ ...condition, sceneId: props.sceneId, sortNo: index + 1, groupNo: 1 })),
     tiers: source.value.tiers || [],
@@ -313,7 +314,7 @@ watch(() => props.formulas, () => {
 
 <template>
   <div class="fee-formula-editor" v-loading="saving">
-    <el-alert title="金额公式直接计算最终金额。例如：结算吨数 × 单价。每个公式可设置适用条件，系统自动维护对应的计费引用。" type="info" :closable="false" show-icon />
+    <el-alert title="这里配置的是费目的最终金额公式：公式直接返回费用，不再通过动态矩阵匹配单价或乘计量数量。要素中心中的公式要素仍可绑定，并在这里作为公式输入，也可在矩阵计价时作为单价、数量或条件要素。" type="info" :closable="false" show-icon />
     <el-alert v-if="blocked" class="formula-note" :title="blockedReason || '动态费率表存在未保存修改，请先保存或撤销费率表，再保存金额公式。'" type="warning" :closable="false" />
     <div class="formula-toolbar">
       <el-select :model-value="selection" placeholder="选择当前费目的金额公式" @update:model-value="selectRule" style="min-width: 240px">
@@ -322,12 +323,13 @@ watch(() => props.formulas, () => {
       </el-select>
       <el-button type="primary" plain v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="addFormulaRule">新增金额公式</el-button>
       <el-button link @click="emit('assets')">刷新公式</el-button>
+      <el-button v-if="source.ruleId" link type="danger" :disabled="saving || testing" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="emit('remove', source)">移除当前公式计费</el-button>
       <el-tag v-if="hasUnsavedChanges" type="warning">未保存</el-tag>
     </div>
-    <el-empty v-if="!selection" description="当前费目尚未配置金额公式，点击“新增金额公式”开始。" :image-size="70" />
+    <el-empty v-if="!selection" description="当前费目尚未配置公式计费，点击“新增金额公式”开始。" :image-size="70" />
     <template v-else-if="complexSource">
-      <el-alert title="此历史公式使用组合条件或其他高级配置，已完整保留，请通过高级兼容入口维护。" type="warning" :closable="false" />
-      <el-button class="formula-note" @click="emit('advanced', source)">打开高级兼容编辑器</el-button>
+      <el-alert title="此公式的条件不能由当前矩阵完整表达，请迁移为矩阵条件或显式公式后再使用。" type="warning" :closable="false" />
+
     </template>
     <template v-else>
       <el-form label-position="top" class="formula-form">
@@ -367,7 +369,7 @@ watch(() => props.formulas, () => {
       </el-table>
       <div v-else class="formula-hint">适用当前费目的全部业务数据。</div>
       <el-collapse v-model="advancedOpen" class="formula-advanced">
-        <el-collapse-item title="高级设置：编码、执行优先级和启停" name="advanced">
+        <el-collapse-item title="编码、执行顺序与启停" name="advanced">
           <div class="formula-technical-grid">
             <label>引用名称<el-input v-model="draft.ruleName" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></label>
             <label>引用编码<el-input v-model="draft.ruleCode" maxlength="64" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" /></label>
@@ -376,7 +378,7 @@ watch(() => props.formulas, () => {
             <label>状态<el-select v-model="draft.status" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']"><el-option label="启用" value="0" /><el-option label="停用" value="1" /></el-select></label>
             <label v-if="assetMode === 'new'">公式资产编码<el-input v-model="draft.formulaCode" maxlength="64" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></label>
           </div>
-          <small class="formula-hint">多个费率和公式同时存在时，共同按优先级与顺序参与匹配。切换计价页签不会改变计费方式。</small>
+          <small class="formula-hint">这是与动态矩阵二选一的计价方式。公式结果就是本费目的最终费用。</small>
         </el-collapse-item>
       </el-collapse>
       <div class="formula-section-title"><strong>样本试算</strong><el-button link @click="testJson = seedSample(draft.conditions)">填入要素样本</el-button></div>

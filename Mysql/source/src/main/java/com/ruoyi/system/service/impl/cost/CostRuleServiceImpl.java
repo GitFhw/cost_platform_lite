@@ -152,6 +152,7 @@ public class CostRuleServiceImpl implements ICostRuleService {
                 }
             }
         }
+        validateFeePricingPath(buildFinalRuleSet(before.getRules(), request.getRules(), deleteIds));
         for (CostRuleSaveBo row : request.getRules()) {
             if (!checkRuleCodeUnique(row)) {
                 throw new ServiceException("同一场景下规则编码已存在：" + row.getRuleCode());
@@ -182,6 +183,52 @@ public class CostRuleServiceImpl implements ICostRuleService {
         CostFeeItem fee = feeMapper.selectById(feeId);
         if (sceneId == null || fee == null || !Objects.equals(sceneId, fee.getSceneId())) {
             throw new ServiceException("规则所属场景必须与费用所属场景一致");
+        }
+    }
+
+    private List<CostRuleSaveBo> buildFinalRuleSet(List<CostRuleSaveBo> currentRules,
+                                                   List<CostRuleSaveBo> requestedRules,
+                                                   Set<Long> deleteIds) {
+        List<CostRuleSaveBo> result = new ArrayList<>();
+        Map<Long, CostRuleSaveBo> updates = new HashMap<>();
+        List<CostRuleSaveBo> inserts = new ArrayList<>();
+        for (CostRuleSaveBo requested : requestedRules) {
+            if (requested.getRuleId() == null) inserts.add(requested);
+            else updates.put(requested.getRuleId(), requested);
+        }
+        for (CostRuleSaveBo current : currentRules) {
+            Long ruleId = current.getRuleId();
+            if (deleteIds.contains(ruleId)) continue;
+            result.add(updates.getOrDefault(ruleId, current));
+        }
+        result.addAll(inserts);
+        return result;
+    }
+
+    private void validateFeePricingPath(Collection<CostRuleSaveBo> rules) {
+        boolean hasDirectFormula = false;
+        boolean hasRuleBasedPricing = false;
+        for (CostRuleSaveBo rule : rules) {
+            if (rule == null || StringUtils.isEmpty(rule.getRuleType())) continue;
+            if (RULE_TYPE_FORMULA.equalsIgnoreCase(rule.getRuleType())) hasDirectFormula = true;
+            else hasRuleBasedPricing = true;
+        }
+        if (hasDirectFormula && hasRuleBasedPricing) {
+            throw new ServiceException("一个费目只能选择一种计价方式：动态矩阵匹配单价×数量，或金额公式直接计算最终费用。请先删除另一种方式的规则");
+        }
+    }
+
+    private void validateFeePricingPathAgainstStoredRules(CostRuleSaveBo incoming) {
+        if (incoming == null || incoming.getFeeId() == null) return;
+        List<CostRule> existingRules = ruleMapper.selectList(Wrappers.<CostRule>lambdaQuery()
+                .eq(CostRule::getFeeId, incoming.getFeeId()));
+        for (CostRule existing : existingRules) {
+            if (incoming.getRuleId() != null && Objects.equals(incoming.getRuleId(), existing.getRuleId())) continue;
+            boolean existingFormula = RULE_TYPE_FORMULA.equalsIgnoreCase(existing.getRuleType());
+            boolean incomingFormula = RULE_TYPE_FORMULA.equalsIgnoreCase(incoming.getRuleType());
+            if (existingFormula != incomingFormula) {
+                throw new ServiceException("一个费目只能选择一种计价方式：动态矩阵匹配单价×数量，或金额公式直接计算最终费用。请先删除另一种方式的规则");
+            }
         }
     }
 
@@ -303,6 +350,7 @@ public class CostRuleServiceImpl implements ICostRuleService {
 
     private int insertRule(CostRuleSaveBo rule, boolean rebuildContracts) {
         lockFee(rule.getFeeId());
+        if (rebuildContracts) validateFeePricingPathAgainstStoredRules(rule);
         CostRule entity = buildAndValidateRule(rule, false);
         int rows = ruleMapper.insert(entity);
         saveChildren(entity.getRuleId(), entity.getSceneId(), rule);
@@ -339,6 +387,7 @@ public class CostRuleServiceImpl implements ICostRuleService {
         if (lockedCurrent == null || !Objects.equals(current.getFeeId(), lockedCurrent.getFeeId())) {
             throw new ServiceException("规则归属已被修改，请刷新后重试");
         }
+        if (rebuildContracts) validateFeePricingPathAgainstStoredRules(rule);
         validateDisableBeforeUpdate(rule);
         CostRule entity = buildAndValidateRule(rule, true);
         int rows = ruleMapper.updateById(entity);
@@ -774,7 +823,25 @@ public class CostRuleServiceImpl implements ICostRuleService {
         String pricingMode = StringUtils.isEmpty(request.getPricingMode()) ? PRICING_MODE_TYPED : request.getPricingMode().toUpperCase();
         request.setPricingMode(pricingMode);
         if (RULE_TYPE_FIXED_RATE.equals(ruleType)) {
-            validateFixedPricingConfig(request, pricingConfig, "rateValue", "固定费率");
+            String quantityVariableCode = StringUtils.trim(request.getQuantityVariableCode());
+            if (StringUtils.isEmpty(quantityVariableCode)) {
+                throw new ServiceException("动态矩阵单价规则必须选择计量数量要素；若要直接算出金额，请使用金额公式");
+            }
+            validateVariableReference(request.getSceneId(), quantityVariableCode, "计量数量要素");
+            validateFeeVariableReference(request.getFeeId(), request.getSceneId(), quantityVariableCode, "计量数量要素");
+            validateNumericVariable(getSceneVariable(request.getSceneId(), quantityVariableCode, "计量数量要素"), "计量数量要素");
+            Object rateVariable = pricingConfig.get("rateVariableCode");
+            String rateVariableCode = rateVariable == null ? "" : StringUtils.trim(String.valueOf(rateVariable));
+            if (StringUtils.isNotEmpty(rateVariableCode)) {
+                if (!PRICING_MODE_TYPED.equalsIgnoreCase(pricingMode)) {
+                    throw new ServiceException("公式要素单价只支持标准动态矩阵计价");
+                }
+                validateVariableReference(request.getSceneId(), rateVariableCode, "单价要素");
+                validateFeeVariableReference(request.getFeeId(), request.getSceneId(), rateVariableCode, "单价要素");
+                validateNumericVariable(getSceneVariable(request.getSceneId(), rateVariableCode, "单价要素"), "单价要素");
+            } else {
+                validateFixedPricingConfig(request, pricingConfig, "rateValue", "固定费率");
+            }
         }
         if (RULE_TYPE_FIXED_AMOUNT.equals(ruleType)) {
             validateFixedPricingConfig(request, pricingConfig, "amountValue", "固定金额");
@@ -981,7 +1048,8 @@ public class CostRuleServiceImpl implements ICostRuleService {
             return;
         }
         String dataType = StringUtils.isEmpty(variable.getDataType()) ? "" : variable.getDataType().toUpperCase();
-        List<String> numericTypes = Arrays.asList("NUMBER", "INTEGER", "DECIMAL", "LONG", "DOUBLE");
+        List<String> numericTypes = Arrays.asList("NUMBER", "NUMERIC", "DECIMAL", "FLOAT", "INTEGER", "INT", "INT32", "INT64",
+                "LONG", "BIGINT", "SMALLINT", "TINYINT", "DOUBLE", "REAL", "BIGDECIMAL");
         if (!numericTypes.contains(dataType)) {
             throw new ServiceException(fieldLabel + "必须为数值类型变量");
         }
@@ -1489,6 +1557,16 @@ public class CostRuleServiceImpl implements ICostRuleService {
                     : resolveVariableRelationType(quantityVariable, REL_TYPE_REQUIRED);
             addFeeVariableContract(rule, quantityVariable, relationType, relationMap);
             collectFormulaVariableDependencies(rule, quantityVariable, variableMap, relationMap, new LinkedHashSet<>());
+        }
+
+        Map<String, Object> pricingConfig = parsePricingConfig(rule.getPricingJson());
+        Object rateVariableValue = pricingConfig.get("rateVariableCode");
+        String rateVariableCode = rateVariableValue == null ? "" : StringUtils.trim(String.valueOf(rateVariableValue));
+        if (StringUtils.isNotEmpty(rateVariableCode)) {
+            CostVariable rateVariable = variableMap.get(rateVariableCode);
+            addFeeVariableContract(rule, rateVariable,
+                    resolveVariableRelationType(rateVariable, REL_TYPE_REQUIRED), relationMap);
+            collectFormulaVariableDependencies(rule, rateVariable, variableMap, relationMap, new LinkedHashSet<>());
         }
 
         for (CostRuleCondition condition : ruleMapper.selectConditionsByRuleId(rule.getRuleId())) {
