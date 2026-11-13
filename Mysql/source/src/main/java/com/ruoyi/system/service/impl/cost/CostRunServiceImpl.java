@@ -17,6 +17,7 @@ import com.ruoyi.lite.config.CostLiteProperties;
 import com.ruoyi.system.config.cost.CostDispatchProperties;
 import com.ruoyi.system.domain.cost.*;
 import com.ruoyi.system.domain.cost.bo.*;
+import com.ruoyi.system.domain.vo.CostFeeVariableContractVo;
 import com.ruoyi.system.mapper.cost.*;
 import com.ruoyi.system.service.cost.ICostAlarmService;
 import com.ruoyi.system.service.cost.ICostAuditService;
@@ -1526,7 +1527,7 @@ public class CostRunServiceImpl implements ICostRunService {
         List<RuntimeRule> executionRules = executionFees.stream()
                 .flatMap(item -> snapshot.rulesByFeeCode.getOrDefault(item.feeCode, Collections.emptyList()).stream())
                 .collect(Collectors.toList());
-        FeeTemplateContext templateContext = buildFeeTemplateContext(snapshot, executionRules);
+        FeeTemplateContext templateContext = buildFeeTemplateContext(snapshot, executionRules, executionFees);
         List<RuntimeVariable> inputVariables = templateContext.variables.values().stream()
                 .filter(item -> item.includedInTemplate)
                 .map(item -> item.variable)
@@ -2130,13 +2131,15 @@ public class CostRunServiceImpl implements ICostRunService {
     }
 
     private FeeTemplateContext buildFeeTemplateContext(RuntimeSnapshot snapshot, List<RuntimeRule> rules) {
+        return buildFeeTemplateContext(snapshot, rules, Collections.emptyList());
+    }
+
+    private FeeTemplateContext buildFeeTemplateContext(RuntimeSnapshot snapshot, List<RuntimeRule> rules,
+                                                       List<RuntimeFee> manuallyBoundFees) {
         FeeTemplateContext context = new FeeTemplateContext();
-        if (rules == null || rules.isEmpty()) {
-            return context;
-        }
         Map<String, RuntimeVariable> variableMap = snapshot.variablesByCode == null
                 ? Collections.emptyMap() : snapshot.variablesByCode;
-        for (RuntimeRule rule : rules) {
+        for (RuntimeRule rule : rules == null ? Collections.<RuntimeRule>emptyList() : rules) {
             LinkedHashSet<String> conditionVariableCodes = new LinkedHashSet<>();
             LinkedHashSet<String> expressionVariableCodes = new LinkedHashSet<>();
             LinkedHashSet<String> formulaVariableCodes = new LinkedHashSet<>();
@@ -2169,7 +2172,32 @@ public class CostRunServiceImpl implements ICostRunService {
             }
             context.ruleSummaries.add(buildFeeRuleSummary(rule, conditionVariableCodes, expressionVariableCodes, formulaVariableCodes));
         }
+        collectManuallyBoundFeeVariables(context, snapshot, variableMap, manuallyBoundFees);
         return context;
+    }
+
+    private void collectManuallyBoundFeeVariables(FeeTemplateContext context, RuntimeSnapshot snapshot,
+                                                   Map<String, RuntimeVariable> variableMap,
+                                                   List<RuntimeFee> fees) {
+        if (fees == null || fees.isEmpty()) {
+            return;
+        }
+        for (RuntimeFee fee : fees) {
+            if (fee == null || fee.feeId == null) {
+                continue;
+            }
+            List<CostFeeVariableContractVo> contracts = feeMapper.selectFeeVariableContracts(fee.feeId);
+            if (contracts == null) {
+                continue;
+            }
+            for (CostFeeVariableContractVo contract : contracts) {
+                if (contract == null || !"MANUAL_REQUIRED".equalsIgnoreCase(contract.getSourceType())) {
+                    continue;
+                }
+                collectTemplateVariable(context, snapshot, variableMap, contract.getVariableCode(),
+                        "FEE_INPUT", null, new LinkedHashSet<>());
+            }
+        }
     }
 
     private void collectTemplateVariable(FeeTemplateContext context, RuntimeSnapshot snapshot, Map<String, RuntimeVariable> variableMap,
@@ -2861,8 +2889,8 @@ public class CostRunServiceImpl implements ICostRunService {
     private String buildFeeTemplateMessage(RuntimeSnapshot snapshot, boolean noRule) {
         if (noRule) {
             return isDraftSnapshot(snapshot)
-                    ? "当前费用在现有配置下未挂载可用规则，已返回空模板。"
-                    : "当前费用在该发布版本下未挂载可用规则，已返回空模板。";
+                    ? "当前所选费目尚无直接计价规则，已根据费目绑定的要素生成输入模板。"
+                    : "当前所选费目在该发布版本下尚无直接计价规则，已根据费目绑定的要素生成输入模板。";
         }
         return isDraftSnapshot(snapshot)
                 ? "已按当前配置和费用关联规则生成接入模板；path 会优先使用来源路径，未配置来源路径时回落为变量编码平铺字段。"
