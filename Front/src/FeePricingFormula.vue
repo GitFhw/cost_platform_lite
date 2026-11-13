@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import JsonEditor from "./JsonEditor.vue";
+import FormulaCalculatorEditor from "./FormulaCalculatorEditor.vue";
 import { computed, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import ConditionValueEditor from "./ConditionValueEditor.vue";
@@ -40,6 +41,12 @@ const loadingFormula = ref(false);
 const busy = computed(() => saving.value || testing.value);
 const testJson = ref("{}");
 const testResult = ref<CostLiteRecord>({});
+const formulaResultText = computed(() => {
+  const result = testResult.value?.formula?.result;
+  if (result === undefined || result === null) return "";
+  return typeof result === "object" ? JSON.stringify(result) : String(result);
+});
+function clearFormulaTestResult(): void { testResult.value = {}; }
 const advancedOpen = ref<string[]>([]);
 const savedCodeAwaitingIdentity = ref("");
 let detailRequest = 0;
@@ -158,11 +165,6 @@ async function loadFormula(formulaCode: string): Promise<void> {
   } finally {
     if (request === detailRequest) loadingFormula.value = false;
   }
-}
-
-function insertVariable(variable: CostLiteRecord): void {
-  const token = `V.${variable.variableCode}`;
-  draft.formulaExpr = `${draft.formulaExpr || ""}${draft.formulaExpr ? " " : ""}${token}`;
 }
 
 function newCondition(): void {
@@ -355,9 +357,16 @@ watch(() => props.formulas, () => {
           <el-form-item label="公式名称"><el-input v-model="draft.formulaName" maxlength="128" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
           <el-form-item label="业务说明"><el-input v-model="draft.businessFormula" placeholder="例如：结算吨数 × 每吨单价" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
           <el-form-item label="金额表达式">
-            <JsonEditor v-model="draft.formulaExpr" lang="javascript" :rows="4" placeholder="例如：V.quantity * 3" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" />
+            <FormulaCalculatorEditor
+              v-model="draft.formulaExpr"
+              :variables="variables"
+              :result-text="formulaResultText"
+              placeholder="点按计算器或直接输入，例如：V.quantity * 3"
+              @evaluate="test"
+              @update:model-value="clearFormulaTestResult"
+              v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']"
+            />
           </el-form-item>
-          <div class="variable-insert"><span>点选输入要素：</span><el-button v-for="variable in variables" :key="variable.variableCode" size="small" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" @click="insertVariable(variable)">{{ variable.variableName || variable.variableCode }}</el-button></div>
         </template>
       </el-form>
       <div class="formula-section-title"><strong>适用范围</strong><small>未设置条件时适用全部；同列多选任一满足，不同条件同时满足。</small><el-button link type="primary" :disabled="!variables.length" v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']" @click="newCondition">添加条件</el-button></div>
@@ -395,7 +404,7 @@ watch(() => props.formulas, () => {
 
 <style scoped>
 .fee-formula-editor { padding: 0 12px 14px; }
-.formula-toolbar, .formula-section-title, .formula-footer, .variable-insert { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.formula-toolbar, .formula-section-title, .formula-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .formula-form { margin-top: 18px; }
 .formula-section-title { justify-content: space-between; }
 .formula-section-title small, .formula-hint { color: #667085; font-size: 12px; line-height: 1.7; }

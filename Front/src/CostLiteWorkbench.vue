@@ -41,6 +41,7 @@ import {
   type CostLitePage,
 } from "./costLiteApi";
 import ConditionValueEditor from "./ConditionValueEditor.vue";
+import FormulaCalculatorEditor from "./FormulaCalculatorEditor.vue";
 import JsonEditor from "./JsonEditor.vue";
 import JsonDiffViewer from "./JsonDiffViewer.vue";
 import RateMatrixEditor from "./RateMatrixEditor.vue";
@@ -159,6 +160,12 @@ const formulaFormRef = ref<FormInstance>();
 const formulaForm = reactive<CostLiteRecord>({});
 const formulaTestInputJson = ref("{\n  \"quantity\": 8\n}");
 const formulaTestResult = ref<CostLiteRecord>({});
+const formulaEditorSections = ref<string[]>([]);
+const formulaTestResultText = computed(() => {
+  const result = formulaTestResult.value?.result;
+  if (result === undefined || result === null) return "";
+  return typeof result === "object" ? JSON.stringify(result) : String(result);
+});
 const formulaVersionDialogVisible = ref(false);
 const formulaVersions = ref<CostLiteRecord[]>([]);
 const formulaVersionFormula = ref<CostLiteRecord>({});
@@ -1144,6 +1151,8 @@ async function disableFee(fee: CostLiteRecord): Promise<void> {
 const variableDialogVisible = ref(false);
 const variableFormRef = ref<FormInstance>();
 const variableForm = reactive<CostLiteRecord>({});
+const formulaVariableOptions = computed(() => variables.value.filter((item) =>
+  !variableForm.variableCode || String(item.variableCode) !== String(variableForm.variableCode)));
 const variableRules: FormRules = {
   variableCode: [{ required: true, message: "请输入要素编码", trigger: "blur" }],
   variableName: [{ required: true, message: "请输入要素名称", trigger: "blur" }],
@@ -2355,14 +2364,68 @@ function parseJsonObject(text: string, label: string): unknown {
   return parsed;
 }
 
+function formulaSampleInput(): string {
+  const sample: CostLiteRecord = {};
+  variables.value.forEach((variable) => {
+    const code = String(variable.variableCode || "").trim();
+    if (!code) return;
+    sample[code] = formulaSampleVariableValue(variable);
+  });
+  if (!Object.keys(sample).length) sample.quantity = 8;
+  return JSON.stringify(sample, null, 2);
+}
+
+function formulaSampleVariableValue(variable: CostLiteRecord): unknown {
+  const type = String(variable.dataType || variable.variableType || "").toUpperCase();
+  const code = String(variable.variableCode || "");
+  const value = variable.defaultValue !== undefined && variable.defaultValue !== null && variable.defaultValue !== ""
+    ? variable.defaultValue
+    : variableOptionMap.value[code]?.[0]?.value;
+  if (value !== undefined && value !== null && value !== "") {
+    if (["NUMBER", "NUMERIC", "DECIMAL", "INTEGER", "INT", "LONG", "DOUBLE", "BIGDECIMAL"].includes(type)) return Number(value);
+    if (["BOOLEAN", "BOOL"].includes(type)) return String(value).toLowerCase() === "true" || value === 1;
+    return value;
+  }
+  if (["NUMBER", "NUMERIC", "DECIMAL", "INTEGER", "INT", "LONG", "DOUBLE", "BIGDECIMAL"].includes(type)) return 10;
+  if (["BOOLEAN", "BOOL"].includes(type)) return true;
+  if (type.includes("DATE")) {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }
+  return "示例";
+}
+
+function seedFormulaTestVariable(variable: CostLiteRecord): void {
+  const code = String(variable.variableCode || "").trim();
+  if (!code) return;
+  try {
+    const parsed = parseJsonObject(formulaTestInputJson.value, "测试输入") as CostLiteRecord;
+    const hasNamespaces = ["V", "C", "I", "F", "T"].some((key) => parsed[key] && typeof parsed[key] === "object" && !Array.isArray(parsed[key]));
+    const values = hasNamespaces ? (parsed.V && typeof parsed.V === "object" && !Array.isArray(parsed.V) ? parsed.V as CostLiteRecord : (parsed.V = {} as CostLiteRecord, parsed.V as CostLiteRecord)) : parsed;
+    values[code] = formulaSampleVariableValue(variable);
+    formulaTestInputJson.value = JSON.stringify(parsed, null, 2);
+  } catch {
+    ElMessage.warning("当前试算 JSON 格式有误，请先展开“试算样本”修正输入");
+  }
+}
+
+function clearFormulaTestResult(): void {
+  formulaTestResult.value = {};
+}
+
+function generateFormulaCode(): string {
+  const timestamp = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
+  const suffix = Math.random().toString(36).slice(2, 7).toUpperCase();
+  return `FORMULA_${timestamp}_${suffix}`;
+}
+
 async function openFormulaDialog(formula?: CostLiteRecord): Promise<void> {
   if (!(await mayDiscardPricing())) return;
   if (!selectedSceneId.value || !ensureFormulaManagement()) return;
-  const defaultInput = "{\n  \"quantity\": 8\n}";
   resetObject(formulaForm, {
     formulaId: formula?.formulaId,
     sceneId: selectedSceneId.value,
-    formulaCode: formula?.formulaCode || "",
+    formulaCode: formula?.formulaCode || generateFormulaCode(),
     formulaName: formula?.formulaName || "",
     formulaDesc: formula?.formulaDesc || "",
     businessFormula: formula?.businessFormula || "",
@@ -2381,15 +2444,16 @@ async function openFormulaDialog(formula?: CostLiteRecord): Promise<void> {
     sortNo: Number(formula?.sortNo ?? 10),
     remark: formula?.remark || "",
   });
-  formulaTestInputJson.value = formatJsonValue(formula?.testCaseJson, defaultInput);
+  formulaTestInputJson.value = formatJsonValue(formula?.testCaseJson, formulaSampleInput());
   formulaTestResult.value = {};
+  formulaEditorSections.value = [];
   formulaDialogVisible.value = true;
   if (!formula?.formulaId || !api().getFormula) return;
   loading.detail = true;
   try {
     const detail = await api().getFormula!(formula.formulaId);
     resetObject(formulaForm, { ...formulaForm, ...detail, sceneId: selectedSceneId.value });
-    formulaTestInputJson.value = formatJsonValue(detail.testCaseJson, defaultInput);
+    formulaTestInputJson.value = formatJsonValue(detail.testCaseJson, formulaSampleInput());
   } catch (error) {
     ElMessage.error(errorMessage(error, "公式详情加载失败"));
   } finally {
@@ -3951,7 +4015,9 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
           </template>
           <template v-if="variableForm.sourceType === 'FORMULA' || variableForm.variableType === 'FORMULA'">
             <el-form-item label="公式编码"><el-input v-model="variableForm.formulaCode" /></el-form-item>
-            <el-form-item label="公式表达式" class="span-2"><JsonEditor v-model="variableForm.formulaExpr" lang="javascript" :rows="4" /></el-form-item>
+            <el-form-item label="公式表达式" class="span-2">
+              <FormulaCalculatorEditor v-model="variableForm.formulaExpr" :variables="formulaVariableOptions" placeholder="点按计算器或直接输入，例如：V.quantity * 2.5" />
+            </el-form-item>
           </template>
           <el-form-item label="默认值"><el-input v-model="variableForm.defaultValue" /></el-form-item>
           <el-form-item label="小数精度"><el-input-number v-model="variableForm.precisionScale" :min="0" :max="12" /></el-form-item>
@@ -3996,93 +4062,75 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
     <el-dialog
       v-model="formulaDialogVisible"
       :title="formulaForm.formulaId ? '编辑公式' : '新增公式'"
-      width="920px"
+      width="1040px"
+      top="3vh"
+      class="formula-asset-dialog"
       destroy-on-close
     >
-      <el-alert
-        title="公式是可复用、可测试、可回退的独立资产"
-        type="info"
-        :closable="false"
-        show-icon
-      >
-        <template #default>规则负责适用条件，公式负责金额或指标表达式；保存后才会进入发布版本。</template>
-      </el-alert>
       <el-form ref="formulaFormRef" :model="formulaForm" :rules="formulaRules" label-width="104px" class="formula-editor-form">
         <div class="dialog-grid">
-          <el-form-item label="所属场景"><el-input :model-value="selectedScene?.sceneName" disabled /></el-form-item>
-          <el-form-item label="公式编码" prop="formulaCode"><el-input v-model="formulaForm.formulaCode" maxlength="64" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
-          <el-form-item label="公式名称" prop="formulaName"><el-input v-model="formulaForm.formulaName" maxlength="128" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
-          <el-form-item label="返回类型" prop="returnType">
-            <el-select v-model="formulaForm.returnType" filterable v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']">
-              <el-option
-                v-for="item in dictOptions('cost_formula_return_type')"
-                :key="item.value"
-                :label="item.label"
-                :value="item.value"
-              />
-            </el-select>
+          <el-form-item label="公式名称" prop="formulaName" class="span-2">
+            <el-input v-model="formulaForm.formulaName" maxlength="128" placeholder="例如：零工费金额计算" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" />
           </el-form-item>
-          <el-form-item label="状态" prop="status">
-            <el-select v-model="formulaForm.status" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']">
-              <el-option
-                v-for="item in dictOptions('cost_formula_status')"
-                :key="item.value"
-                :label="item.label"
-                :value="item.value"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="命名空间">
-            <el-input v-model="formulaForm.namespaceScope" placeholder="例如 V,C,I,F,T" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" />
-          </el-form-item>
-          <el-form-item label="排序"><el-input-number v-model="formulaForm.sortNo" :min="0" :max="999999" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
-          <el-form-item label="中文业务公式" class="span-2">
+          <el-form-item label="业务说明" class="span-2">
             <el-input
               v-model="formulaForm.businessFormula"
               type="textarea"
-              :rows="3"
+              :rows="2"
               maxlength="1000"
               show-word-limit
-              placeholder="例如：数量 × 单价，或填写业务人员能读懂的计算口径"
+              placeholder="例如：数量 × 单价；说明这条费用按什么口径计算"
               v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']"
             />
           </el-form-item>
-          <el-form-item label="标准执行表达式" prop="formulaExpr" class="span-2">
-              <JsonEditor
-              lang="javascript"
+          <el-form-item label="计算表达式" prop="formulaExpr" class="span-2">
+            <FormulaCalculatorEditor
               v-model="formulaForm.formulaExpr"
-              :rows="5"
-              :max-length="2000"
-              placeholder="例如：I.quantity * 2.5"
+              :variables="variables"
+              :result-text="formulaTestResultText"
+              placeholder="点按计算器或直接输入，例如：I.quantity * 2.5"
+              @evaluate="testFormula"
+              @update:model-value="clearFormulaTestResult"
+              @variable-inserted="seedFormulaTestVariable"
               v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']"
             />
           </el-form-item>
-          <el-form-item label="公式说明" class="span-2">
-            <el-input v-model="formulaForm.formulaDesc" type="textarea" :rows="2" maxlength="500" show-word-limit v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" />
-          </el-form-item>
-          <el-form-item label="备注" class="span-2"><el-input v-model="formulaForm.remark" type="textarea" :rows="2" maxlength="500" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
         </div>
       </el-form>
 
-      <div class="editor-section formula-test-section">
-        <div class="editor-section-header">
-          <div>
-            <strong>公式试算</strong>
-            <span class="condition-group-note">输入 JSON 会作为 I（调用输入）命名空间；需要测试 V/C/F/T 时可直接传对应对象。</span>
+      <el-collapse v-model="formulaEditorSections" class="formula-editor-options">
+        <el-collapse-item title="试算样本与完整结果" name="trial">
+          <p class="formula-editor-help">变量按钮会自动将样例值填入输入 JSON。试算按当前编辑内容执行；结果仍由后端同一公式引擎计算。</p>
+          <JsonEditor v-model="formulaTestInputJson" :rows="5" placeholder='例如：{"quantity":8}' v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" />
+          <div v-if="Object.keys(formulaTestResult).length" class="formula-test-result">
+            <div class="formula-test-result-header">
+              <strong>完整试算结果</strong>
+              <el-tag type="success" size="small">通过</el-tag>
+            </div>
+            <JsonEditor :model-value="formulaTestResult" title="公式试算结果" readonly :toolbar="false" :rows="6" />
           </div>
-          <el-button type="primary" :icon="VideoPlay" :loading="loading.formulaTesting" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" @click="testFormula">
-            试算当前内容
-          </el-button>
-        </div>
-        <JsonEditor v-model="formulaTestInputJson" :rows="5" placeholder='例如：{"quantity":8}' v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" />
-        <div v-if="Object.keys(formulaTestResult).length" class="formula-test-result">
-          <div class="formula-test-result-header">
-            <strong>试算结果</strong>
-            <el-tag type="success" size="small">通过</el-tag>
+        </el-collapse-item>
+        <el-collapse-item title="高级设置：编码、返回类型与状态" name="advanced">
+          <div class="dialog-grid formula-advanced-grid">
+            <el-form-item label="所属场景"><el-input :model-value="selectedScene?.sceneName" disabled /></el-form-item>
+            <el-form-item label="公式编码" prop="formulaCode"><el-input v-model="formulaForm.formulaCode" maxlength="64" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
+            <el-form-item label="返回类型" prop="returnType">
+              <el-select v-model="formulaForm.returnType" filterable v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']">
+                <el-option v-for="item in dictOptions('cost_formula_return_type')" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="状态" prop="status">
+              <el-select v-model="formulaForm.status" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']">
+                <el-option v-for="item in dictOptions('cost_formula_status')" :key="item.value" :label="item.label" :value="item.value" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="命名空间"><el-input v-model="formulaForm.namespaceScope" placeholder="例如 V,C,I,F,T" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
+            <el-form-item label="排序"><el-input-number v-model="formulaForm.sortNo" :min="0" :max="999999" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
+            <el-form-item label="公式说明" class="span-2"><el-input v-model="formulaForm.formulaDesc" type="textarea" :rows="2" maxlength="500" show-word-limit v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
+            <el-form-item label="备注" class="span-2"><el-input v-model="formulaForm.remark" type="textarea" :rows="2" maxlength="500" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
           </div>
-          <JsonEditor :model-value="formulaTestResult" title="公式试算结果" readonly :toolbar="false" :rows="6" />
-        </div>
-      </div>
+        </el-collapse-item>
+      </el-collapse>
       <template #footer>
         <el-button @click="formulaDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="loading.saving" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" @click="saveFormula">保存公式</el-button>
@@ -5256,11 +5304,23 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
 }
 
 .formula-editor-form {
-  margin-top: 14px;
+  margin-top: 0;
 }
 
-.formula-test-section {
+.formula-editor-options {
   margin-top: 8px;
+  border-top: 0;
+}
+
+.formula-editor-help {
+  margin: 0 0 8px;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.formula-advanced-grid {
+  padding: 4px 8px 0;
 }
 
 .formula-test-result {
@@ -5278,6 +5338,10 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid #b7ebc6;
+}
+
+:global(.formula-asset-dialog.el-dialog) {
+  max-width: calc(100vw - 24px);
 }
 
 .formula-test-result pre {
