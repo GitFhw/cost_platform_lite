@@ -242,7 +242,7 @@ onMounted(() => { void initialize(); });
       <el-button :loading="loading.tasks" :disabled="!formalEnabled" @click="loadTasks">刷新任务</el-button>
     </header>
     <el-alert v-if="pageError" type="error" :title="pageError" :closable="false" show-icon />
-    <el-alert v-if="!pageError && !formalEnabled" type="warning" title="正式核算尚未启用" description="当前连接的轻量计费库没有启用正式任务。初始化对应数据库的 cost-lite-formal-schema.sql，并设置 cost.lite.formal-enabled=true 后可正式提交和查询；配置与试算功能不受影响。" :closable="false" show-icon />
+    <el-alert v-if="!pageError && !formalEnabled" type="warning" title="正式核算尚未启用" description="请在后端设置 cost.lite.formal-enabled=true 并重启服务后提交和查询。空库只需初始化一次 cost-lite-init.sql；不要重复执行。配置与试算功能不受影响。" :closable="false" show-icon />
     <el-alert v-if="taskError" type="warning" :title="taskError" :closable="false" show-icon />
     <section class="formal-section">
       <div class="section-heading"><div><h2>新建任务</h2><p>正式任务固定使用所选场景当前生效版本。</p></div></div>

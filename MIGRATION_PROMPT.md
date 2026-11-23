@@ -107,17 +107,12 @@ cost:
 
 ### 4.2 数据库初始化
 
-仅当用户声明“同库版本”时，才在宿主业务库执行一份与数据库类型匹配的轻量初始化脚本：
+只在目标 Schema 为空时，按数据库类型执行一份完整初始化脚本一次：
 
-- MySQL：`Mysql/sql/cost-lite-schema.sql`
-- Oracle：`Oracle/sql/cost-lite-schema.sql`
+- MySQL：`Mysql/sql/cost-lite-init.sql`
+- Oracle：`Oracle/sql/cost-lite-init.sql`
 
-默认脚本只创建工作台、发布、试算日志/结果和页面字典所需的母体表。分离版本的宿主业务库跳过本节脚本，独立核算库由计费服务部署流程负责。若同库版本的业务后端明确需要正式任务、正式结果追溯、重算/告警或 OpenApp，再在同一个业务库执行对应的可选脚本：
-
-- MySQL：`Mysql/sql/cost-lite-formal-schema.sql`
-- Oracle：`Oracle/sql/cost-lite-formal-schema.sql`
-
-可选脚本执行后才允许打开 `cost.lite.formal-enabled=true` 或 `cost.lite.open-api-enabled=true`；当前工作台只做配置和试算，不需要执行可选脚本。
+独立核算库在计费服务部署流程中初始化；同库版本只在用户明确选择后，才把脚本执行到宿主业务库。脚本一次创建配置、试算、正式核算和开放接口所需表，不写入场景、费目、要素或业务样本。该脚本不是升级脚本；目标 Schema 已有 `cost_*` 表时不得再次执行，也不要拼接额外迁移文件。
 
 初始化原则：
 
@@ -134,8 +129,7 @@ cost:
 同库版本：连接客户业务库执行对应 SQL，Starter 复用宿主 DataSource；宿主原有业务表无需迁移。
 ```
 
-只有同库版本可以在业务库执行：MySQL 可执行 `mysql -h <host> -P <port> -u <user> -p <database> < Mysql/sql/cost-lite-schema.sql`；Oracle 可使用 SQL*Plus/SQLcl 登录目标 Schema 后执行 `@Oracle/sql/cost-lite-schema.sql`。分离版本的业务库禁止执行这两类核算初始化脚本。
-执行前必须备份并检查同名 `cost_*`、`sys_dict_type`、`sys_dict_data` 表；脚本不是覆盖式升级脚本，不得在生产库直接覆盖已有表。
+只有同库版本可以在业务库执行：MySQL 使用 `mysql -h <host> -P <port> -u <user> -p <database> < Mysql/sql/cost-lite-init.sql`；Oracle 使用 SQL*Plus/SQLcl 登录目标 Schema 后执行 `@Oracle/sql/cost-lite-init.sql`。分离版本的业务库禁止执行初始化脚本。执行前必须确认目标 Schema 为空；已有同名表时停止，不得覆盖或重复执行。
 
 ### 4.2.1 类型化规则与动态矩阵约定
 

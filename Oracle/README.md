@@ -30,7 +30,7 @@ Oracle/
 │  ├─ cost-lite-server-1.0.0.jar        Oracle 运行 Jar
 │  └─ SHA256SUMS                         Jar 校验值
 ├─ sql/
-│  └─ cost-lite-schema.sql               母体 cost_* 表 Oracle 建表脚本
+│  └─ cost-lite-init.sql                 空库一次性初始化脚本
 └─ README.md
 ```
 
@@ -68,19 +68,20 @@ ALTER USER cost_lite QUOTA UNLIMITED ON USERS;
 使用 SQL*Plus 或 SQLcl 执行：
 
 ```bash
+export NLS_LANG=AMERICAN_AMERICA.AL32UTF8
 sqlplus cost_lite@//127.0.0.1:1521/FREEPDB1
 ```
 
 登录后执行：
 
 ```sql
-@Oracle/sql/cost-lite-schema.sql
+@Oracle/sql/cost-lite-init.sql
 ```
 
 也可以使用 SQLcl：
 
 ```bash
-sql Oracle/sql/cost-lite-schema.sql
+sql Oracle/sql/cost-lite-init.sql
 ```
 
 ### 3.2 初始化到业务 Schema
@@ -88,11 +89,10 @@ sql Oracle/sql/cost-lite-schema.sql
 轻量包复用母体平台的 `cost_*` 表、字段和业务编码，不创建 `lite_*` 或 `billing_*` 平行实体。把脚本执行到业务用户前，先完成以下检查：
 
 1. 备份业务库并确认变更窗口。
-2. 检查目标 Schema 是否已经存在同名 `cost_*` 表。
-3. 如果已存在表，先比对字段、类型、约束和索引，禁止直接覆盖生产表。
-4. 确认业务系统不会同时加载另一套同名实体映射。
+2. 确认目标 Schema 为空；如已存在同名 `cost_*` 表或字典表，停止初始化，不要执行该脚本。
+3. 确认业务系统不会同时加载另一套同名实体映射。
 
-脚本不包含 `DROP TABLE`，建表和索引使用幂等 PL/SQL 块，适合重复执行；它不是用于升级任意历史版本表结构的通用迁移工具。
+`cost-lite-init.sql` 是完整空库初始化脚本，只执行一次；已有表时不要再次执行，也不要与其他 SQL 脚本拼接。
 
 ### 3.3 初始化检查
 
@@ -102,7 +102,7 @@ FROM user_tables
 WHERE table_name LIKE 'COST\_%' ESCAPE '\\';
 ```
 
-默认交付脚本包含工作台和试算链路需要的 14 张母体 `cost_*` 表、相关二级索引，以及页面实际需要的 `sys_dict_type`、`sys_dict_data` 两张字典表。正式任务、正式结果、重算/告警和 OpenApp 表位于单独的 [cost-lite-formal-schema.sql](sql/cost-lite-formal-schema.sql)，只有启用对应后端能力时才执行。默认脚本不迁移其他 RuoYi `sys_*` 表、账单表或客户业务表；若业务库已有同名母体字典表，脚本会复用现有表并只补充缺失的计费字典值。
+完整脚本包含配置、试算、正式核算和开放接口所需的 `cost_*` 表，以及页面实际需要的 `sys_dict_type`、`sys_dict_data` 两张字典表；不写入场景、费目、要素、计价规则或业务样本，也不迁移其他 RuoYi `sys_*` 表、账单表或客户业务表。正式页面是否开放由后端功能开关控制。
 
 ## 4. 启动 Oracle 运行 Jar
 
@@ -383,7 +383,7 @@ curl -X POST http://127.0.0.1:18082/cost/run/simulation/batch-execute \
   }'
 ```
 
-`inputJson` 必须是非空对象数组，`bizNo` 在同一批次内必须唯一。服务端逐条执行，整批只保存一条 `cost_simulation_record`，成功、失败和总金额都保留；响应中的批次金额读取 `amountTotal`，逐条费用明细读取 `records[*].result.feeResults`；批量试算不会创建正式任务、正式结果台账或结果追溯。升级已有库时，执行 `sql/migration-cost-simulation-batch-log.sql` 增加“部分失败”状态。
+`inputJson` 必须是非空对象数组，`bizNo` 在同一批次内必须唯一。服务端逐条执行，整批只保存一条 `cost_simulation_record`，成功、失败和总金额都保留；响应中的批次金额读取 `amountTotal`，逐条费用明细读取 `records[*].result.feeResults`；批量试算不会创建正式任务、正式结果台账或结果追溯。新建空库统一执行 `sql/cost-lite-init.sql`；已有库不要重复执行空库初始化脚本。
 
 ### 9.4 后端正式任务与结果
 

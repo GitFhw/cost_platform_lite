@@ -1,6 +1,6 @@
 # 本地验收与设备草稿
 
-`Verify-Workbench.mjs` 检查健康接口和日期时间字典；增加 `--create-fixture` 后，会在所连接的本地数据库创建演示场景、费目、规则和发布版本，并验证批量保存、冲突拒绝及试算结果。先在独立验收库执行对应数据库的 `cost-lite-schema.sql`、`cost-lite-workbench-20261020.sql` 和 `tools/fixtures/workbench-dictionary-<database>.sql`，启动服务，再运行：
+`Verify-Workbench.mjs` 检查健康接口和日期时间字典；增加 `--create-fixture` 后，会在所连接的本地数据库创建演示场景、费目、规则和发布版本，并验证批量保存、冲突拒绝及试算结果。先在空的独立验收库执行对应数据库的 `cost-lite-init.sql` 一次，再执行 `tools/fixtures/workbench-dictionary-<database>.sql`，启动服务后运行：
 
 ```powershell
 node tools/Verify-Workbench.mjs --base-url http://127.0.0.1:18080 --create-fixture

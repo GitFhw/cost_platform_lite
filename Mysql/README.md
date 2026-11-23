@@ -51,22 +51,20 @@ create database if not exists cost_platform_lite
 ```
 
 ```bash
-mysql -h 127.0.0.1 -P 3306 -u root -p cost_platform_lite < Mysql/sql/cost-lite-schema.sql
+mysql -h 127.0.0.1 -P 3306 -u root -p cost_platform_lite < Mysql/sql/cost-lite-init.sql
 ```
 
 ### 3.2 复用业务库
 
-仅同库版先备份业务库并确认不存在同名 `cost_*` 表，然后把脚本执行到业务库；分离版不要在业务库执行此脚本：
+仅明确选择同库版时，先备份业务库并确认目标数据库为空，再执行完整初始化脚本；分离版不要在业务库执行此脚本：
 
 ```bash
-mysql -h 127.0.0.1 -P 3306 -u app_user -p business_db < Mysql/sql/cost-lite-schema.sql
+mysql -h 127.0.0.1 -P 3306 -u app_user -p business_db < Mysql/sql/cost-lite-init.sql
 ```
 
-脚本使用母体平台表名，不创建轻量版平行实体。已有同名表时应先比对字段，不要直接覆盖。
+`cost-lite-init.sql` 是空库一次性初始化脚本，使用母体平台表名，不创建轻量版平行实体。它创建配置、发布、试算、正式核算和开放接口所需表，以及页面需要的两张字典表；不创建场景、费目、要素、计价规则或业务样本。目标库已有表时不要执行，也不要与其他 SQL 脚本拼接。
 
-默认脚本只包含当前工作台和试算链路需要的 14 张 `cost_*` 表：场景、费目、要素、条件、规则、公式、发布、试算记录和审计；另包含页面实际需要的 `sys_dict_type`、`sys_dict_data` 两张字典表。它不包含正式任务、正式结果、账期控制、开放应用等可选能力表，也不包含 RuoYi 的其他 `sys_*` 表、宿主基础设施表、客户业务表或无关账单表。前端下拉直接读取当前轻量库字典，修改字典表后刷新页面即可。
-
-如果确实要启用业务后端正式核算、正式结果追溯、重算/告警或 OpenApp 跨系统令牌，再额外执行 [cost-lite-formal-schema.sql](sql/cost-lite-formal-schema.sql)，并按需设置 `cost.lite.formal-enabled=true` 或 `cost.lite.open-api-enabled=true`。当前工作台试算不需要这份可选脚本。
+脚本不会迁移 RuoYi 其他 `sys_*` 表、宿主基础设施表、客户业务表或无关账单表。正式核算和开放接口是否可用由后端功能开关控制，不需要再执行第二份结构脚本。
 
 ### 3.3 初始化检查
 
@@ -77,7 +75,7 @@ where table_schema = database()
   and table_name like 'cost\_%';
 ```
 
-默认应包含场景、费目、要素、条件组、规则、公式、发布、试算记录和审计相关表；不应因为默认脚本而出现 `cost_calc_task`、`cost_result_ledger`、`cost_result_trace`、`cost_open_app` 等可选表。启用正式能力后，再检查可选脚本中的对应表。
+完整初始化后应包含配置、试算和正式核算所需的 `cost_*` 表，以及 `sys_dict_type`、`sys_dict_data`。脚本不应创建其他 `sys_*` 表或业务表。
 
 ## 4. 历史兼容资料：启动独立计费服务 Jar（不属于当前交付）
 
@@ -389,7 +387,7 @@ curl -X POST http://127.0.0.1:8080/cost/simulations \
 | Starter 代理 | `POST /cost/simulations/batch` |
 | 独立 Jar | `POST /cost/run/simulation/batch-execute` |
 
-`inputJson` 传对象数组字符串，每个对象建议带唯一 `bizNo`。服务端逐条执行，整批只写入一条 `cost_simulation_record`，包含批次统计、总金额和每条记录的单条详情节点；金额读取批次 `amountTotal`，费目明细读取 `records[*].result.feeResults`。不会创建正式任务、正式结果台账或结果追溯。升级已有库时，执行 `sql/migration-cost-simulation-batch-log.sql` 增加“部分失败”状态。
+`inputJson` 传对象数组字符串，每个对象建议带唯一 `bizNo`。服务端逐条执行，整批只写入一条 `cost_simulation_record`，包含批次统计、总金额和每条记录的单条详情节点；金额读取批次 `amountTotal`，费目明细读取 `records[*].result.feeResults`。不会创建正式任务、正式结果台账或结果追溯。新建空库统一执行 `sql/cost-lite-init.sql`；已有库不要重复执行空库初始化脚本。
 
 ```json
 {

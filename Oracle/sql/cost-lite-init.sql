@@ -4,6 +4,10 @@
 -- Source: the frozen mother cost_init.sql entity contract; table definitions remain aligned with the mother platform.
 -- Oracle 12c+ / 19c / 23ai. Empty strings are represented by Oracle as NULL.
 
+WHENEVER OSERROR EXIT FAILURE
+WHENEVER SQLERROR EXIT SQL.SQLCODE
+SET DEFINE OFF
+
 -- =========================================================
 -- cost_scene
 -- =========================================================
@@ -891,7 +895,7 @@ CREATE TABLE cost_bill_period (
   update_by VARCHAR2(64 CHAR) DEFAULT NULL,
   update_time TIMESTAMP(6) default SYSTIMESTAMP,
   remark VARCHAR2(500 CHAR) DEFAULT NULL,
-  constraint uk_cost_bill_period_scene_month unique (scene_id, bill_month),
+  constraint uk_cbp_scene_month unique (scene_id, bill_month),
   constraint pk_cost_bill_period primary key (period_id)
 );
 
@@ -988,7 +992,7 @@ CREATE TABLE cost_access_profile (
     update_by VARCHAR2(64 CHAR) null,
     update_time TIMESTAMP(6) null,
     remark VARCHAR2(500 CHAR) null,
-  constraint uk_cost_access_profile_scene_code unique (scene_id, profile_code),
+  constraint uk_cap_scene_code unique (scene_id, profile_code),
   constraint pk_cost_access_profile primary key (profile_id)
 );
 
@@ -1016,7 +1020,7 @@ CREATE TABLE cost_calc_input_batch (
   update_time                TIMESTAMP(6)        default SYSTIMESTAMP,
   constraint uk_cost_calc_input_batch_no unique (batch_no),
   constraint fk_cost_calc_input_batch_scene foreign key (scene_id) references cost_scene (scene_id),
-  constraint fk_cost_calc_input_batch_version foreign key (version_id) references cost_publish_version (version_id),
+  constraint fk_cib_version foreign key (version_id) references cost_publish_version (version_id),
   constraint pk_cost_calc_input_batch primary key (batch_id)
 );
 
@@ -1035,7 +1039,7 @@ CREATE TABLE cost_calc_input_batch_item (
   create_time                TIMESTAMP(6)        default SYSTIMESTAMP,
   update_time                TIMESTAMP(6)        default SYSTIMESTAMP,
   constraint uk_cost_calc_input_batch_item unique (batch_id, biz_no),
-  constraint fk_cost_calc_input_batch_item_batch foreign key (batch_id) references cost_calc_input_batch (batch_id),
+  constraint fk_cibi_batch foreign key (batch_id) references cost_calc_input_batch (batch_id),
   constraint pk_cost_calc_input_batch_item primary key (item_id)
 );
 
@@ -1124,7 +1128,7 @@ CREATE TABLE cost_calc_task_partition (
   create_time                TIMESTAMP(6)        default SYSTIMESTAMP,
   update_time                TIMESTAMP(6)        default SYSTIMESTAMP,
   constraint uk_cost_calc_task_partition unique (task_id, partition_no),
-  constraint fk_cost_calc_task_partition_task foreign key (task_id) references cost_calc_task (task_id),
+  constraint fk_ctp_task foreign key (task_id) references cost_calc_task (task_id),
   constraint pk_cost_calc_task_partition primary key (partition_id)
 );
 
@@ -1322,7 +1326,7 @@ END;
 /
 
 BEGIN
-  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_calc_input_batch_scene_month ON cost_calc_input_batch (scene_id, bill_month)';
+  EXECUTE IMMEDIATE 'CREATE INDEX idx_cib_scene_month ON cost_calc_input_batch (scene_id, bill_month)';
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLCODE != -955 THEN
@@ -1332,7 +1336,7 @@ END;
 /
 
 BEGIN
-  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_calc_input_batch_item_batch ON cost_calc_input_batch_item (batch_id, item_no)';
+  EXECUTE IMMEDIATE 'CREATE INDEX idx_cibi_batch ON cost_calc_input_batch_item (batch_id, item_no)';
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLCODE != -955 THEN
@@ -1352,7 +1356,7 @@ END;
 /
 
 BEGIN
-  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_calc_task_scene_status ON cost_calc_task (scene_id, task_status)';
+  EXECUTE IMMEDIATE 'CREATE INDEX idx_ct_scene_status ON cost_calc_task (scene_id, task_status)';
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLCODE != -955 THEN
@@ -1372,7 +1376,7 @@ END;
 /
 
 BEGIN
-  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_calc_task_detail_task_status ON cost_calc_task_detail (task_id, detail_status)';
+  EXECUTE IMMEDIATE 'CREATE INDEX idx_ctd_status ON cost_calc_task_detail (task_id, detail_status)';
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLCODE != -955 THEN
@@ -1382,7 +1386,7 @@ END;
 /
 
 BEGIN
-  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_calc_task_detail_task_partition ON cost_calc_task_detail (task_id, partition_no)';
+  EXECUTE IMMEDIATE 'CREATE INDEX idx_ctd_partition ON cost_calc_task_detail (task_id, partition_no)';
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLCODE != -955 THEN
@@ -1392,7 +1396,7 @@ END;
 /
 
 BEGIN
-  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_calc_task_detail_task_no ON cost_calc_task_detail (task_no)';
+  EXECUTE IMMEDIATE 'CREATE INDEX idx_ctd_task_no ON cost_calc_task_detail (task_no)';
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLCODE != -955 THEN
@@ -1402,7 +1406,7 @@ END;
 /
 
 BEGIN
-  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_calc_task_partition_task_status ON cost_calc_task_partition (task_id, partition_status)';
+  EXECUTE IMMEDIATE 'CREATE INDEX idx_ctp_status ON cost_calc_task_partition (task_id, partition_status)';
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLCODE != -955 THEN
@@ -1412,7 +1416,7 @@ END;
 /
 
 BEGIN
-  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_calc_task_partition_task_no ON cost_calc_task_partition (task_no)';
+  EXECUTE IMMEDIATE 'CREATE INDEX idx_ctp_task_no ON cost_calc_task_partition (task_no)';
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLCODE != -955 THEN
@@ -1422,7 +1426,7 @@ END;
 /
 
 BEGIN
-  EXECUTE IMMEDIATE 'CREATE INDEX idx_cost_calc_task_partition_status_claim ON cost_calc_task_partition (partition_status, claim_time)';
+  EXECUTE IMMEDIATE 'CREATE INDEX idx_ctp_claim ON cost_calc_task_partition (partition_status, claim_time)';
 EXCEPTION
   WHEN OTHERS THEN
     IF SQLCODE != -955 THEN

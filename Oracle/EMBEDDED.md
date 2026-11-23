@@ -35,7 +35,7 @@ mvn -f Oracle/pom.xml clean install -DskipTests
 
 ## 3. 配置计费数据库
 
-分离版不在业务 Schema 初始化任何 `cost_*` 表；独立核算 Schema 的表结构由部署方按 [cost-lite-schema.sql](sql/cost-lite-schema.sql) 预先准备。同库版才把脚本执行到业务 Schema。正式任务、正式结果追溯、重算/告警或 OpenApp 只有在明确启用时，才继续执行 [cost-lite-formal-schema.sql](sql/cost-lite-formal-schema.sql)。
+分离版在独立核算 Schema 执行 [cost-lite-init.sql](sql/cost-lite-init.sql) 一次，业务 Schema 不初始化任何 `cost_*` 表；同库版只有在明确选择后，才把完整脚本执行到业务 Schema。初始化脚本需用于空 Schema，已有 `cost_*` 表时不要重复执行。
 
 ### 3.1 复用宿主业务数据源
 
@@ -117,7 +117,7 @@ const costLiteApi = createCostLiteApi(
 7. 提交错误 JSON，确认失败日志仍然留存。
 ```
 
-配置工作台提供配置、发布检查、单条/批量试算和试算日志；正式核算与费用查询由可选的 `CostLiteFormalPage`、`CostLiteResultsPage` 提供，宿主可按自身路由直接挂载。正式页面复用宿主登录态；启用前须初始化 `cost-lite-formal-schema.sql` 并打开 `cost.lite.formal-enabled`。正式接口和调用示例见 [API.md](API.md)。
+配置工作台提供配置、发布检查、单条/批量试算和试算日志；正式核算与费用查询由 `CostLiteFormalPage`、`CostLiteResultsPage` 提供，宿主可按自身路由直接挂载。正式页面复用宿主登录态；数据库空库初始化一次 `cost-lite-init.sql`，再打开 `cost.lite.formal-enabled` 即可启用正式功能。正式接口和调用示例见 [API.md](API.md)。
 
 ## 6. 老项目兼容方式
 

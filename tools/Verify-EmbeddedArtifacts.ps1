@@ -201,10 +201,8 @@ function Test-SchemaBoundary {
         [string]$DatabaseName
     )
 
-    $defaultPath = Join-Path $RepositoryRoot "$DatabaseDirectory\sql\cost-lite-schema.sql"
-    $formalPath = Join-Path $RepositoryRoot "$DatabaseDirectory\sql\cost-lite-formal-schema.sql"
-    $defaultTables = @(Get-CreatedTableNames $defaultPath)
-    $formalTables = @(Get-CreatedTableNames $formalPath)
+    $initPath = Join-Path $RepositoryRoot "$DatabaseDirectory\sql\cost-lite-init.sql"
+    $tables = @(Get-CreatedTableNames $initPath)
 
     $baseCostTables = @(
         "cost_scene",
@@ -238,31 +236,19 @@ function Test-SchemaBoundary {
         "cost_open_app"
     )
 
-    $requiredDefault = @($baseCostTables + $dictionaryTables)
-    $missingDefault = @($requiredDefault | Where-Object { $_ -notin $defaultTables })
-    if ($missingDefault.Count -gt 0) {
-        throw "$DatabaseName 默认轻量 SQL 缺少表：$($missingDefault -join ', ')"
+    $requiredTables = @($baseCostTables + $formalCostTables + $dictionaryTables)
+    $missingTables = @($requiredTables | Where-Object { $_ -notin $tables })
+    if ($missingTables.Count -gt 0) {
+        throw "$DatabaseName 空库初始化 SQL 缺少表：$($missingTables -join ', ')"
     }
 
-    $unexpectedDefaultCost = @($defaultTables | Where-Object {
-            $_.StartsWith("cost_") -and $_ -notin $baseCostTables
-        })
-    if ($unexpectedDefaultCost.Count -gt 0) {
-        throw "$DatabaseName 默认轻量 SQL 不应创建正式/开放表：$($unexpectedDefaultCost -join ', ')"
+    $unexpectedTables = @($tables | Where-Object { $_ -notin $requiredTables })
+    if ($unexpectedTables.Count -gt 0) {
+        throw "$DatabaseName 空库初始化 SQL 包含轻量平台无关表：$($unexpectedTables -join ', ')"
     }
 
-    $missingFormal = @($formalCostTables | Where-Object { $_ -notin $formalTables })
-    if ($missingFormal.Count -gt 0) {
-        throw "$DatabaseName 可选正式/开放 SQL 缺少表：$($missingFormal -join ', ')"
-    }
-
-    $formalDictionaryReferences = @($formalTables | Where-Object { $_ -in $dictionaryTables })
-    if ($formalDictionaryReferences.Count -gt 0) {
-        throw "$DatabaseName 可选正式/开放 SQL 不应重复创建字典表：$($formalDictionaryReferences -join ', ')"
-    }
-
-    Write-Host ("通过：{0} SQL 边界；默认轻量表 {1} 张，可选正式/开放表 {2} 张，字典表 {3} 张" -f
-        $DatabaseName, $baseCostTables.Count, $formalCostTables.Count, $dictionaryTables.Count)
+    Write-Host ("通过：{0} 完整空库初始化；计费表 {1} 张，字典表 {2} 张" -f
+        $DatabaseName, ($baseCostTables.Count + $formalCostTables.Count), $dictionaryTables.Count)
 }
 
 Test-IsolatedJar (Join-Path $RepositoryRoot "Mysql\isolated\target\cost-lite-core-mysql-isolated-1.0.0.jar") `

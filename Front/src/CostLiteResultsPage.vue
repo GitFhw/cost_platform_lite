@@ -159,7 +159,7 @@ onMounted(() => { void initialize(); });
       <el-button :loading="loading.results" :disabled="!formalEnabled" @click="search">刷新结果</el-button>
     </header>
     <el-alert v-if="pageError" type="error" :title="pageError" :closable="false" show-icon class="page-alert" />
-    <el-alert v-if="!pageError && !formalEnabled" type="warning" title="正式费用查询尚未启用" description="当前连接的轻量计费库没有启用正式结果台账。初始化对应数据库的 cost-lite-formal-schema.sql，并设置 cost.lite.formal-enabled=true 后可查询；配置与试算功能不受影响。" :closable="false" show-icon class="page-alert" />
+    <el-alert v-if="!pageError && !formalEnabled" type="warning" title="正式费用查询尚未启用" description="请在后端设置 cost.lite.formal-enabled=true 并重启服务后查询。空库只需初始化一次 cost-lite-init.sql；不要重复执行。配置与试算功能不受影响。" :closable="false" show-icon class="page-alert" />
     <section class="query-section">
       <el-form :model="filters" label-position="top" class="query-form" @submit.prevent="pageNum = 1; search()">
         <el-form-item label="计费场景">

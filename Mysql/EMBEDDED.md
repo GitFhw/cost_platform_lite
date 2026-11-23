@@ -42,7 +42,7 @@ mvn -f Mysql\pom.xml clean install -DskipTests
 
 ## 3. 数据库配置方式
 
-分离版不在业务库初始化任何 `cost_*` 表；独立核算库的表结构由部署方按 [cost-lite-schema.sql](sql/cost-lite-schema.sql) 预先准备。同库版才把脚本执行到业务库。正式任务、正式结果追溯、重算/告警或 OpenApp 只有在明确启用时，才继续执行 [cost-lite-formal-schema.sql](sql/cost-lite-formal-schema.sql)。数据库落位有两种方式，配置只保留一种：
+分离版在独立核算库执行 [cost-lite-init.sql](sql/cost-lite-init.sql) 一次，业务库不初始化任何 `cost_*` 表；同库版只有在明确选择后，才把完整脚本执行到业务库。初始化脚本需用于空库，已存在 `cost_*` 表时不要重复执行。数据库落位有两种方式，配置只保留一种：
 
 ### 3.1 复用宿主业务数据源
 
