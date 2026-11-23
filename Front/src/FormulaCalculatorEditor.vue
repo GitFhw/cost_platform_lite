@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import type { CostLiteRecord } from "./costLiteApi";
+import { validateCostExpression } from "./costExpressionValidation";
+import type { CostExpressionIssue } from "./costExpressionValidation";
 
 type FormulaKey = {
   label: string;
@@ -14,16 +16,24 @@ type FormulaKey = {
 const props = withDefaults(defineProps<{
   modelValue?: string;
   variables?: CostLiteRecord[];
+  availableVariableCodes?: string[];
+  feeCodes?: string[];
   namespace?: string;
+  namespaceScope?: string;
   placeholder?: string;
   resultText?: string;
+  showEvaluateButton?: boolean;
   disabled?: boolean;
 }>(), {
   modelValue: "",
   variables: () => [],
+  availableVariableCodes: () => [],
+  feeCodes: () => [],
   namespace: "V",
+  namespaceScope: "V,C,I,F,T",
   placeholder: "点按计算器或直接输入算式，例如：V.quantity * 2.5",
   resultText: "",
+  showEvaluateButton: true,
   disabled: false,
 });
 
@@ -36,6 +46,14 @@ const emit = defineEmits<{
 const expressionInput = ref<HTMLTextAreaElement>();
 const variableSearch = ref("");
 const lastSelection = ref({ start: props.modelValue.length, end: props.modelValue.length });
+const validationResult = computed(() => validateCostExpression({
+  expression: props.modelValue,
+  namespaceScope: props.namespaceScope,
+  variableCodes: props.availableVariableCodes.length ? props.availableVariableCodes : props.variables.map((item) => String(item.variableCode || "")),
+  feeCodes: props.feeCodes,
+  validateVariableRefs: true,
+  validateFeeRefs: true,
+}));
 
 const filteredVariables = computed(() => {
   const keyword = variableSearch.value.trim().toLocaleLowerCase();
@@ -91,6 +109,17 @@ function captureSelection(event?: Event): void {
   const target = (event?.target as HTMLTextAreaElement | undefined) || expressionInput.value;
   if (!target) return;
   lastSelection.value = { start: target.selectionStart, end: target.selectionEnd };
+}
+
+function focusIssue(issue: CostExpressionIssue): void {
+  const input = expressionInput.value;
+  if (!input) return;
+  const start = Math.min(issue.start, props.modelValue.length);
+  const end = Math.min(Math.max(issue.end, start + 1), props.modelValue.length);
+  input.focus();
+  input.setSelectionRange(start, end);
+  input.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  lastSelection.value = { start, end };
 }
 
 function insertionRange(): { start: number; end: number } {
@@ -159,7 +188,7 @@ function insertVariable(variable: CostLiteRecord): void {
     <div class="formula-calculator__workspace">
       <div class="formula-calculator__editor-column">
         <div class="formula-calculator__display" aria-live="polite">
-          <span>金额表达式</span>
+          <span>计算表达式</span>
           <strong>{{ modelValue || "0" }}</strong>
           <small>{{ resultText ? `试算结果：${resultText}` : "点按“试算”查看结果" }}</small>
         </div>
@@ -178,6 +207,23 @@ function insertVariable(variable: CostLiteRecord): void {
           @select="captureSelection"
           @blur="captureSelection"
         />
+        <div v-if="String(modelValue || '').trim() && validationResult.issues.length" class="formula-calculator__validation is-warning" role="alert">
+          <div class="formula-calculator__validation-head">
+            <strong>预检查发现 {{ validationResult.issues.length }} 项问题</strong>
+            <span>点击问题可定位到表达式</span>
+          </div>
+          <button
+            v-for="(issue, index) in validationResult.issues"
+            :key="`${issue.message}-${issue.start}`"
+            type="button"
+            class="formula-calculator__issue"
+            @mousedown.prevent
+            @click="focusIssue(issue)"
+          ><b>{{ index + 1 }}.</b><span>{{ issue.message }}</span><em>定位</em></button>
+        </div>
+        <div v-else-if="String(modelValue || '').trim()" class="formula-calculator__validation is-success" role="status">
+          表达式预检查通过；试算仍会由服务端验证函数、数据类型和计算结果。
+        </div>
         <div class="formula-calculator__helpers">
           <div class="formula-calculator__helper-head">
             <strong>常用公式函数</strong>
@@ -260,9 +306,11 @@ function insertVariable(variable: CostLiteRecord): void {
           >{{ key.label }}</button>
         </div>
         <button
+          v-if="showEvaluateButton"
           type="button"
           class="formula-calculator__key formula-calculator__evaluate"
-          :disabled="disabled || !String(modelValue || '').trim()"
+          :disabled="disabled || !String(modelValue || '').trim() || validationResult.issues.length > 0"
+          :title="validationResult.issues.length ? '请先点击上方问题定位并修正表达式' : '按服务端公式引擎试算当前内容'"
           @mousedown.prevent
           @click="emit('evaluate')"
         >试算</button>
@@ -322,6 +370,33 @@ function insertVariable(variable: CostLiteRecord): void {
 }
 .formula-calculator__expression:focus { border-color: #409eff; box-shadow: 0 0 0 2px rgb(64 158 255 / 12%); }
 .formula-calculator__expression::placeholder { color: #a8abb2; font: 13px/1.6 "Microsoft YaHei", sans-serif; }
+.formula-calculator__validation {
+  margin-top: 7px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.formula-calculator__validation.is-warning { border-color: #f3d19e; background: #fdf6ec; color: #8a5a14; }
+.formula-calculator__validation.is-success { border-color: #c2e7b0; background: #f0f9eb; color: #4f7a38; }
+.formula-calculator__validation-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 3px; }
+.formula-calculator__validation-head span { color: #a16207; }
+.formula-calculator__issue {
+  display: flex;
+  width: 100%;
+  gap: 6px;
+  padding: 3px 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.formula-calculator__issue b { flex: 0 0 auto; }
+.formula-calculator__issue span { flex: 1; }
+.formula-calculator__issue em { flex: 0 0 auto; color: #1677d2; font-style: normal; }
+.formula-calculator__issue:hover em { text-decoration: underline; }
 .formula-calculator__helpers, .formula-calculator__variables { margin-top: 9px; }
 .formula-calculator__comparisons { margin-top: 7px; }
 .formula-calculator__helper-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }

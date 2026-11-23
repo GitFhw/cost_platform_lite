@@ -12,6 +12,10 @@ const filename = new URL("../src/FeePricingFormula.vue", import.meta.url);
 const descriptor = parse(fs.readFileSync(filename, "utf8"), { filename: filename.pathname }).descriptor;
 const compiled = compileScript(descriptor, { id: "fee-pricing-test" });
 const { code } = await transform(compiled.content, { loader: "ts", format: "cjs" });
+const validationSource = fs.readFileSync(new URL("../src/costExpressionValidation.ts", import.meta.url), "utf8");
+const validationCode = (await transform(validationSource, { loader: "ts", format: "cjs" })).code;
+const validationModule = { exports: {} };
+new Function("module", "exports", validationCode)(validationModule, validationModule.exports);
 
 function harness(overrides = {}, apiOverrides = {}) {
   const calls = [];
@@ -25,6 +29,7 @@ function harness(overrides = {}, apiOverrides = {}) {
     if (name === "vue") return vue;
     if (name === "element-plus") return ui;
     if (name === "./operatorPolicy.js") return operators;
+    if (name === "./costExpressionValidation") return validationModule.exports;
     if (name.endsWith(".vue")) return { default: {} };
     throw new Error(`Unexpected component dependency: ${name}`);
   }, module, module.exports);

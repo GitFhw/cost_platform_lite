@@ -10,7 +10,7 @@
     }"
   >
     <div v-if="toolbar" class="json-editor__toolbar">
-      <div class="json-editor__title">
+      <div v-if="showTitle" class="json-editor__title">
         <span>{{ titleText }}</span>
         <el-tag v-if="statusText" :type="statusType" size="small">{{ statusText }}</el-tag>
         <el-tag size="small" effect="plain">{{ languageLabel }}</el-tag>
@@ -65,6 +65,10 @@ const props = defineProps({
   title: {
     type: String,
     default: ''
+  },
+  showTitle: {
+    type: Boolean,
+    default: true
   },
   lang: {
     type: String,

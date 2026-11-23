@@ -42,6 +42,7 @@ import {
 } from "./costLiteApi";
 import ConditionValueEditor from "./ConditionValueEditor.vue";
 import FormulaCalculatorEditor from "./FormulaCalculatorEditor.vue";
+import { validateCostExpression } from "./costExpressionValidation";
 import JsonEditor from "./JsonEditor.vue";
 import JsonDiffViewer from "./JsonDiffViewer.vue";
 import RateMatrixEditor from "./RateMatrixEditor.vue";
@@ -161,11 +162,6 @@ const formulaForm = reactive<CostLiteRecord>({});
 const formulaTestInputJson = ref("{\n  \"quantity\": 8\n}");
 const formulaTestResult = ref<CostLiteRecord>({});
 const formulaEditorSections = ref<string[]>([]);
-const formulaTestResultText = computed(() => {
-  const result = formulaTestResult.value?.result;
-  if (result === undefined || result === null) return "";
-  return typeof result === "object" ? JSON.stringify(result) : String(result);
-});
 const formulaVersionDialogVisible = ref(false);
 const formulaVersions = ref<CostLiteRecord[]>([]);
 const formulaVersionFormula = ref<CostLiteRecord>({});
@@ -207,6 +203,16 @@ const selectedScene = computed(() =>
 const selectedFee = computed(() =>
   fees.value.find((item) => String(item.feeId) === String(selectedFeeId.value)),
 );
+const allVariableCodes = computed(() => variables.value.map((item) => String(item.variableCode || "")).filter(Boolean));
+const allFeeCodes = computed(() => fees.value.map((item) => String(item.feeCode || "")).filter(Boolean));
+const formulaEditorValidation = computed(() => validateCostExpression({
+  expression: formulaForm.formulaExpr,
+  namespaceScope: formulaForm.namespaceScope || "V,C,I,F,T",
+  variableCodes: allVariableCodes.value,
+  feeCodes: allFeeCodes.value,
+  validateVariableRefs: Boolean(selectedSceneId.value),
+  validateFeeRefs: Boolean(selectedSceneId.value),
+}));
 const variableMetaMap = computed<Record<string, CostLiteRecord>>(() => {
   const result: Record<string, CostLiteRecord> = {};
   variables.value.forEach((item) => {
@@ -1153,6 +1159,15 @@ const variableFormRef = ref<FormInstance>();
 const variableForm = reactive<CostLiteRecord>({});
 const formulaVariableOptions = computed(() => variables.value.filter((item) =>
   !variableForm.variableCode || String(item.variableCode) !== String(variableForm.variableCode)));
+const formulaVariableCodes = computed(() => formulaVariableOptions.value.map((item) => String(item.variableCode || "")).filter(Boolean));
+const formulaVariableValidation = computed(() => validateCostExpression({
+  expression: variableForm.formulaExpr,
+  namespaceScope: "V,C,I,F,T",
+  variableCodes: formulaVariableCodes.value,
+  feeCodes: allFeeCodes.value,
+  validateVariableRefs: Boolean(selectedSceneId.value),
+  validateFeeRefs: Boolean(selectedSceneId.value),
+}));
 const variableRules: FormRules = {
   variableCode: [{ required: true, message: "请输入要素编码", trigger: "blur" }],
   variableName: [{ required: true, message: "请输入要素名称", trigger: "blur" }],
@@ -1247,6 +1262,11 @@ function handleOptionSourceTypeChange(optionSourceType: string): void {
 
 async function saveVariable(): Promise<void> {
   if (!(await variableFormRef.value?.validate().catch(() => false))) return;
+  if (["FORMULA"].includes(String(variableForm.sourceType || variableForm.variableType || "").toUpperCase())
+    && !formulaVariableValidation.value.valid) {
+    ElMessage.warning(formulaVariableValidation.value.issues[0]?.message || "请检查公式要素表达式");
+    return;
+  }
   loading.saving = true;
   try {
     if (variableForm.variableId) await api().updateVariable({ ...variableForm });
@@ -2375,6 +2395,11 @@ function formulaSampleInput(): string {
   return JSON.stringify(sample, null, 2);
 }
 
+function fillFormulaSampleInput(): void {
+  formulaTestInputJson.value = formulaSampleInput();
+  clearFormulaTestResult();
+}
+
 function formulaSampleVariableValue(variable: CostLiteRecord): unknown {
   const type = String(variable.dataType || variable.variableType || "").toUpperCase();
   const code = String(variable.variableCode || "");
@@ -2404,8 +2429,9 @@ function seedFormulaTestVariable(variable: CostLiteRecord): void {
     const values = hasNamespaces ? (parsed.V && typeof parsed.V === "object" && !Array.isArray(parsed.V) ? parsed.V as CostLiteRecord : (parsed.V = {} as CostLiteRecord, parsed.V as CostLiteRecord)) : parsed;
     values[code] = formulaSampleVariableValue(variable);
     formulaTestInputJson.value = JSON.stringify(parsed, null, 2);
+    clearFormulaTestResult();
   } catch {
-    ElMessage.warning("当前试算 JSON 格式有误，请先展开“试算样本”修正输入");
+    ElMessage.warning("当前试算 JSON 格式有误，请先修正右侧试算样本");
   }
 }
 
@@ -2481,6 +2507,10 @@ function buildFormulaPayload(): CostLiteRecord {
 async function saveFormula(): Promise<void> {
   if (!ensureFormulaManagement()) return;
   if (!(await formulaFormRef.value?.validate().catch(() => false))) return;
+  if (!formulaEditorValidation.value.valid) {
+    ElMessage.warning(formulaEditorValidation.value.issues[0]?.message || "请检查公式表达式");
+    return;
+  }
   let payload: CostLiteRecord;
   try {
     payload = buildFormulaPayload();
@@ -2507,6 +2537,10 @@ async function testFormula(): Promise<void> {
   const formulaExpr = String(formulaForm.formulaExpr || "").trim();
   if (!formulaExpr) {
     ElMessage.warning("请先填写标准执行表达式");
+    return;
+  }
+  if (!formulaEditorValidation.value.valid) {
+    ElMessage.warning(formulaEditorValidation.value.issues[0]?.message || "请检查公式表达式");
     return;
   }
   try {
@@ -3539,6 +3573,8 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
                 :api="api()"
                 :scene-id="selectedSceneId!"
                 :fee="selectedFee"
+                :available-variable-codes="allVariableCodes"
+                :fee-codes="allFeeCodes"
                 :rules="matrixSourceRules"
                 :formulas="formulaOptions"
                 :variables="feeVariableOptions"
@@ -3552,6 +3588,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
                 @assets="refreshFormulaAssets"
                 @options="handleConditionOptionSearch"
                 @remove="deleteRule"
+                @view-matrix="pricingMode = 'matrix'"
 
               />
             </el-tab-pane>
@@ -4016,7 +4053,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
           <template v-if="variableForm.sourceType === 'FORMULA' || variableForm.variableType === 'FORMULA'">
             <el-form-item label="公式编码"><el-input v-model="variableForm.formulaCode" /></el-form-item>
             <el-form-item label="公式表达式" class="span-2">
-              <FormulaCalculatorEditor v-model="variableForm.formulaExpr" :variables="formulaVariableOptions" placeholder="点按计算器或直接输入，例如：V.quantity * 2.5" />
+              <FormulaCalculatorEditor v-model="variableForm.formulaExpr" :variables="formulaVariableOptions" :available-variable-codes="formulaVariableCodes" :fee-codes="allFeeCodes" placeholder="点按计算器或直接输入，例如：V.quantity * 2.5" />
             </el-form-item>
           </template>
           <el-form-item label="默认值"><el-input v-model="variableForm.defaultValue" /></el-form-item>
@@ -4062,55 +4099,91 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
     <el-dialog
       v-model="formulaDialogVisible"
       :title="formulaForm.formulaId ? '编辑公式' : '新增公式'"
-      width="1040px"
-      top="3vh"
+      width="min(1280px, 96vw)"
+      top="2vh"
       class="formula-asset-dialog"
       destroy-on-close
     >
-      <el-form ref="formulaFormRef" :model="formulaForm" :rules="formulaRules" label-width="104px" class="formula-editor-form">
-        <div class="dialog-grid">
-          <el-form-item label="公式名称" prop="formulaName" class="span-2">
-            <el-input v-model="formulaForm.formulaName" maxlength="128" placeholder="例如：零工费金额计算" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" />
+      <el-form ref="formulaFormRef" :model="formulaForm" :rules="formulaRules" label-width="80px" class="formula-editor-form">
+        <div class="formula-editor-meta">
+          <el-form-item label="公式名称" prop="formulaName" class="formula-name-field">
+            <el-input v-model="formulaForm.formulaName" maxlength="128" placeholder="例如：零工费" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" />
           </el-form-item>
-          <el-form-item label="业务说明" class="span-2">
+          <el-form-item label="业务说明" class="formula-business-field">
             <el-input
               v-model="formulaForm.businessFormula"
-              type="textarea"
-              :rows="2"
               maxlength="1000"
-              show-word-limit
-              placeholder="例如：数量 × 单价；说明这条费用按什么口径计算"
-              v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']"
-            />
-          </el-form-item>
-          <el-form-item label="计算表达式" prop="formulaExpr" class="span-2">
-            <FormulaCalculatorEditor
-              v-model="formulaForm.formulaExpr"
-              :variables="variables"
-              :result-text="formulaTestResultText"
-              placeholder="点按计算器或直接输入，例如：I.quantity * 2.5"
-              @evaluate="testFormula"
-              @update:model-value="clearFormulaTestResult"
-              @variable-inserted="seedFormulaTestVariable"
+              placeholder="简要说明计算口径，例如：结算数量 × 作业项目单价"
               v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']"
             />
           </el-form-item>
         </div>
+
+        <div class="formula-editor-workbench">
+          <section class="formula-editor-main" aria-label="公式编辑区">
+            <div class="formula-editor-section-heading">
+              <strong>计算表达式</strong>
+              <span>点选要素、函数或运算符，插入到光标位置</span>
+            </div>
+            <el-form-item prop="formulaExpr" class="formula-expression-field">
+              <FormulaCalculatorEditor
+                v-model="formulaForm.formulaExpr"
+                :variables="variables"
+                :available-variable-codes="allVariableCodes"
+                :fee-codes="allFeeCodes"
+                :namespace-scope="String(formulaForm.namespaceScope || 'V,C,I,F,T')"
+                placeholder="点按计算器或直接输入，例如：I.quantity * 2.5"
+                :show-evaluate-button="false"
+                @update:model-value="clearFormulaTestResult"
+                @variable-inserted="seedFormulaTestVariable"
+                v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']"
+              />
+            </el-form-item>
+          </section>
+
+          <aside class="formula-editor-sample" aria-label="公式试算样本">
+            <div class="formula-editor-sample-heading">
+              <div><strong>试算样本</strong><span>输入业务数据，查看当前公式的完整返回结果</span></div>
+              <el-button link type="primary" @click="fillFormulaSampleInput">填入要素样例</el-button>
+            </div>
+            <JsonEditor
+              v-model="formulaTestInputJson"
+              :rows="8"
+              :show-title="false"
+              placeholder='例如：{"quantity":8}'
+              @update:model-value="clearFormulaTestResult"
+              v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']"
+            />
+            <div class="formula-sample-result">
+              <div class="formula-sample-result-heading">
+                <strong>试算结果</strong>
+                <el-tag v-if="Object.keys(formulaTestResult).length" type="success" size="small">试算通过</el-tag>
+                <span v-else>服务端计算结果会完整显示在这里</span>
+              </div>
+              <JsonEditor
+                v-if="Object.keys(formulaTestResult).length"
+                :model-value="formulaTestResult"
+                title="完整结果"
+                readonly
+                :toolbar="false"
+                :rows="7"
+              />
+              <el-empty v-else description="填写样本后点击试算" :image-size="54" />
+            </div>
+            <el-button
+              class="formula-sample-run"
+              type="primary"
+              :loading="loading.formulaTesting"
+              :disabled="!String(formulaForm.formulaExpr || '').trim() || !formulaEditorValidation.valid"
+              v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']"
+              @click="testFormula"
+            >试算</el-button>
+          </aside>
+        </div>
       </el-form>
 
       <el-collapse v-model="formulaEditorSections" class="formula-editor-options">
-        <el-collapse-item title="试算样本与完整结果" name="trial">
-          <p class="formula-editor-help">变量按钮会自动将样例值填入输入 JSON。试算按当前编辑内容执行；结果仍由后端同一公式引擎计算。</p>
-          <JsonEditor v-model="formulaTestInputJson" :rows="5" placeholder='例如：{"quantity":8}' v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" />
-          <div v-if="Object.keys(formulaTestResult).length" class="formula-test-result">
-            <div class="formula-test-result-header">
-              <strong>完整试算结果</strong>
-              <el-tag type="success" size="small">通过</el-tag>
-            </div>
-            <JsonEditor :model-value="formulaTestResult" title="公式试算结果" readonly :toolbar="false" :rows="6" />
-          </div>
-        </el-collapse-item>
-        <el-collapse-item title="高级设置：编码、返回类型与状态" name="advanced">
+        <el-collapse-item title="高级设置：所属场景、编码、返回类型、命名空间与排序" name="advanced">
           <div class="dialog-grid formula-advanced-grid">
             <el-form-item label="所属场景"><el-input :model-value="selectedScene?.sceneName" disabled /></el-form-item>
             <el-form-item label="公式编码" prop="formulaCode"><el-input v-model="formulaForm.formulaCode" maxlength="64" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
@@ -4126,8 +4199,6 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
             </el-form-item>
             <el-form-item label="命名空间"><el-input v-model="formulaForm.namespaceScope" placeholder="例如 V,C,I,F,T" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
             <el-form-item label="排序"><el-input-number v-model="formulaForm.sortNo" :min="0" :max="999999" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
-            <el-form-item label="公式说明" class="span-2"><el-input v-model="formulaForm.formulaDesc" type="textarea" :rows="2" maxlength="500" show-word-limit v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
-            <el-form-item label="备注" class="span-2"><el-input v-model="formulaForm.remark" type="textarea" :rows="2" maxlength="500" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" /></el-form-item>
           </div>
         </el-collapse-item>
       </el-collapse>
@@ -5307,41 +5378,78 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
   margin-top: 0;
 }
 
-.formula-editor-options {
-  margin-top: 8px;
-  border-top: 0;
+.formula-editor-meta {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.38fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 0 14px;
 }
 
-.formula-editor-help {
-  margin: 0 0 8px;
-  color: #667085;
-  font-size: 12px;
-  line-height: 1.6;
+.formula-editor-meta :deep(.el-form-item) { margin-bottom: 12px; }
+.formula-name-field { max-width: 440px; }
+
+.formula-editor-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(330px, 0.85fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.formula-editor-main { min-width: 0; }
+.formula-editor-section-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin: 2px 0 8px; }
+.formula-editor-section-heading strong { color: #344054; font-size: 13px; }
+.formula-editor-section-heading span { color: #98a2b3; font-size: 11px; }
+.formula-expression-field { margin-bottom: 0; }
+
+.formula-editor-sample {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.formula-editor-sample-heading,
+.formula-sample-result-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.formula-editor-sample-heading > div { display: grid; gap: 3px; }
+.formula-editor-sample-heading strong,
+.formula-sample-result-heading strong { color: #344054; font-size: 13px; }
+.formula-editor-sample-heading span,
+.formula-sample-result-heading > span { color: #98a2b3; font-size: 11px; line-height: 1.5; }
+.formula-sample-result { min-height: 152px; padding: 10px; border: 1px solid #e4e7ec; border-radius: 6px; background: #fff; }
+.formula-sample-result-heading { min-height: 24px; margin-bottom: 8px; }
+.formula-sample-result :deep(.el-empty) { padding: 10px 0; }
+.formula-sample-run { width: 100%; }
+
+.formula-editor-options {
+  margin-top: 12px;
+  border-top: 0;
 }
 
 .formula-advanced-grid {
   padding: 4px 8px 0;
 }
 
-.formula-test-result {
-  margin-top: 10px;
-  border: 1px solid #b7ebc6;
-  border-radius: 4px;
-  background: #f0fdf4;
-  overflow: hidden;
-}
-
-.formula-test-result-header {
-  min-height: 34px;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid #b7ebc6;
-}
-
 :global(.formula-asset-dialog.el-dialog) {
   max-width: calc(100vw - 24px);
+}
+
+:global(.formula-asset-dialog .el-dialog__body) {
+  max-height: 74vh;
+  overflow: auto;
+}
+
+@media (max-width: 1040px) {
+  .formula-editor-workbench { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 760px) {
+  .formula-editor-meta { grid-template-columns: minmax(0, 1fr); }
+  .formula-name-field { max-width: none; }
+  .formula-editor-sample-heading { align-items: flex-start; }
+  .formula-editor-sample-heading > div { min-width: 0; }
 }
 
 .formula-test-result pre {
