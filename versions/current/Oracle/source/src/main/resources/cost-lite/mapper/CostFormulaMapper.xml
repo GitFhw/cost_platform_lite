@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
 PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.system.mapper.cost.CostFormulaMapper">
+<mapper namespace="com.hwfan.system.mapper.cost.CostFormulaMapper">
 
-    <resultMap id="CostFormulaResult" type="com.ruoyi.system.domain.cost.CostFormula">
+    <resultMap id="CostFormulaResult" type="com.hwfan.system.domain.cost.CostFormula">
         <id property="formulaId" column="formula_id" />
         <result property="sceneId" column="scene_id" />
         <result property="sceneCode" column="scene_code" />
@@ -114,19 +114,19 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         </where>
     </sql>
 
-    <select id="selectFormulaList" parameterType="com.ruoyi.system.domain.cost.CostFormula" resultMap="CostFormulaResult">
+    <select id="selectFormulaList" parameterType="com.hwfan.system.domain.cost.CostFormula" resultMap="CostFormulaResult">
         <include refid="selectFormulaVo"/>
         <include refid="formulaWhere"/>
         order by s.scene_name asc, f.sort_no asc, f.formula_id desc
     </select>
 
-    <select id="selectFormulaOptions" parameterType="com.ruoyi.system.domain.cost.CostFormula" resultMap="CostFormulaResult">
+    <select id="selectFormulaOptions" parameterType="com.hwfan.system.domain.cost.CostFormula" resultMap="CostFormulaResult">
         <include refid="selectFormulaVo"/>
         <include refid="formulaWhere"/>
         order by s.scene_name asc, f.sort_no asc, f.formula_id desc
     </select>
 
-    <select id="selectTemplateOptions" parameterType="com.ruoyi.system.domain.cost.CostFormula" resultMap="CostFormulaResult">
+    <select id="selectTemplateOptions" parameterType="com.hwfan.system.domain.cost.CostFormula" resultMap="CostFormulaResult">
         <include refid="selectFormulaVo"/>
         <where>
             and f.asset_type = 'TEMPLATE'
@@ -144,7 +144,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         order by s.scene_name asc, f.sort_no asc, f.formula_id desc
     </select>
 
-    <select id="selectFormulaStats" parameterType="com.ruoyi.system.domain.cost.CostFormula" resultMap="CostFormulaStatsResult">
+    <select id="selectFormulaStats" parameterType="com.hwfan.system.domain.cost.CostFormula" resultMap="CostFormulaStatsResult">
         select count(1) as formulaCount,
                coalesce(sum(case when f.status = '0' then 1 else 0 end), 0) as enabledFormulaCount,
                coalesce(sum((select count(1) from cost_variable v where v.scene_id = f.scene_id and v.formula_code = f.formula_code)), 0) as variableRefCount,
@@ -154,7 +154,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <include refid="formulaWhere"/>
     </select>
 
-    <select id="selectFormulaGovernanceCheck" parameterType="Long" resultType="com.ruoyi.system.domain.vo.CostFormulaGovernanceCheckVo">
+    <select id="selectFormulaGovernanceCheck" parameterType="Long" resultType="com.hwfan.system.domain.vo.CostFormulaGovernanceCheckVo">
         select f.formula_id as formulaId,
                f.scene_id as sceneId,
                f.formula_code as formulaCode,

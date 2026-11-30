@@ -44,7 +44,7 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <configuration>
-                    <mainClass>com.ruoyi.lite.CostLiteApplication</mainClass>
+                    <mainClass>com.hwfan.lite.CostLiteApplication</mainClass>
                     <layers>
                         <enabled>true</enabled>
                     </layers>

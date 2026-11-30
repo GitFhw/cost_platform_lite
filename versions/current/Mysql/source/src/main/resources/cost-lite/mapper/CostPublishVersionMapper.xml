@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
 PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.system.mapper.cost.CostPublishVersionMapper">
+<mapper namespace="com.hwfan.system.mapper.cost.CostPublishVersionMapper">
 
-    <resultMap id="CostPublishVersionResult" type="com.ruoyi.system.domain.cost.CostPublishVersion">
+    <resultMap id="CostPublishVersionResult" type="com.hwfan.system.domain.cost.CostPublishVersion">
         <id property="versionId" column="version_id" />
         <result property="sceneId" column="scene_id" />
         <result property="sceneCode" column="scene_code" />
@@ -30,7 +30,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="previousVersionNo" column="previous_version_no" />
     </resultMap>
 
-    <resultMap id="CostPublishSnapshotResult" type="com.ruoyi.system.domain.cost.CostPublishSnapshot">
+    <resultMap id="CostPublishSnapshotResult" type="com.hwfan.system.domain.cost.CostPublishSnapshot">
         <id property="snapshotId" column="snapshot_id" />
         <result property="versionId" column="version_id" />
         <result property="snapshotType" column="snapshot_type" />
@@ -145,13 +145,13 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         </where>
     </sql>
 
-    <select id="selectPublishVersionList" parameterType="com.ruoyi.system.domain.cost.CostPublishVersion" resultMap="CostPublishVersionResult">
+    <select id="selectPublishVersionList" parameterType="com.hwfan.system.domain.cost.CostPublishVersion" resultMap="CostPublishVersionResult">
         <include refid="selectPublishVo" />
         <include refid="publishWhere" />
         order by v.published_time desc, v.version_id desc
     </select>
 
-    <select id="selectPublishStats" parameterType="com.ruoyi.system.domain.cost.CostPublishVersion" resultMap="CostPublishStatsResult">
+    <select id="selectPublishStats" parameterType="com.hwfan.system.domain.cost.CostPublishVersion" resultMap="CostPublishStatsResult">
         select count(distinct v.scene_id) as sceneCount,
                count(1) as versionCount,
                coalesce(sum(case when v.version_status = 'ACTIVE' then 1 else 0 end), 0) as activeVersionCount,

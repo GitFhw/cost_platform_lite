@@ -1,0 +1,38 @@
+package com.hwfan.lite.dictionary;
+
+import com.hwfan.lite.config.CostLiteProperties;
+import com.hwfan.system.service.cost.dictionary.CostDictionaryProvider;
+
+import java.util.List;
+/**
+ * 轻量运行时配置字典适配器。
+ */
+public class CostLiteConfigDictionaryProvider implements CostDictionaryProvider {
+    private final CostLiteProperties properties;
+
+    public CostLiteConfigDictionaryProvider(CostLiteProperties properties) {
+        this.properties = properties;
+    }
+
+    @Override
+    public boolean containsType(String dictType) {
+        CostLiteProperties.Dictionary dictionary = properties.getDictionary();
+        if (!dictionary.isValidationEnabled()) {
+            return true;
+        }
+        return dictionary.findConfiguredValues(dictType) != null || dictionary.isAllowUnconfiguredTypes();
+    }
+
+    @Override
+    public boolean containsValue(String dictType, String dictValue) {
+        CostLiteProperties.Dictionary dictionary = properties.getDictionary();
+        if (!dictionary.isValidationEnabled()) {
+            return true;
+        }
+        List<String> configuredValues = dictionary.findConfiguredValues(dictType);
+        if (configuredValues == null || configuredValues.isEmpty()) {
+            return dictionary.isAllowUnconfiguredTypes();
+        }
+        return configuredValues.contains(dictionary.resolveValue(dictType, dictValue));
+    }
+}

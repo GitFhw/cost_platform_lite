@@ -56,13 +56,16 @@ function Test-IsolatedJar {
     try {
         $entries = @($archive.Entries)
         $classEntries = @($entries | Where-Object { $_.FullName.EndsWith(".class") })
-        $originalClasses = @($classEntries | Where-Object { $_.FullName.StartsWith("com/ruoyi/") })
-        $internalClasses = @($classEntries | Where-Object {
+        $originalClasses = @($classEntries | Where-Object {
+                $_.FullName.StartsWith("com/hwfan/") -or $_.FullName.StartsWith("com/ruoyi/") -or
                 $_.FullName.StartsWith("com/costplatform/lite/internal/ruoyi/")
+            })
+        $internalClasses = @($classEntries | Where-Object {
+                $_.FullName.StartsWith("com/costplatform/lite/internal/hwfan/")
             })
 
         if ($originalClasses.Count -gt 0) {
-            throw "$Description 仍包含未隔离的 com/ruoyi 类：$($originalClasses[0].FullName)"
+            throw "$Description 仍包含未隔离的 com/hwfan 类：$($originalClasses[0].FullName)"
         }
         if ($internalClasses.Count -eq 0) {
             throw "$Description 未找到隔离后的计费核心类。"
@@ -73,7 +76,8 @@ function Test-IsolatedJar {
             })
         foreach ($mapper in $mapperEntries) {
             $content = Get-ZipEntryText $mapper
-            if ($content.Contains("com.ruoyi.")) {
+            if ($content.Contains("com.hwfan.") -or $content.Contains("com.ruoyi.") -or
+                    $content.Contains("com.costplatform.lite.internal.ruoyi.")) {
                 throw "$Description 的 Mapper 仍引用原始命名空间：$($mapper.FullName)"
             }
         }
@@ -109,9 +113,12 @@ function Test-StarterJar {
     $archive = [System.IO.Compression.ZipFile]::OpenRead($JarPath)
     try {
         $classEntries = @($archive.Entries | Where-Object { $_.FullName.EndsWith(".class") })
-        $originalClasses = @($classEntries | Where-Object { $_.FullName.StartsWith("com/ruoyi/") })
+        $originalClasses = @($classEntries | Where-Object {
+                $_.FullName.StartsWith("com/hwfan/") -or $_.FullName.StartsWith("com/ruoyi/") -or
+                $_.FullName.StartsWith("com/costplatform/lite/internal/ruoyi/")
+            })
         if ($originalClasses.Count -gt 0) {
-            throw "$Description 仍包含未隔离的 com/ruoyi 类：$($originalClasses[0].FullName)"
+            throw "$Description 仍包含未隔离的 com/hwfan 类：$($originalClasses[0].FullName)"
         }
         $maxMajor = 0
         foreach ($class in $classEntries) {

@@ -176,8 +176,8 @@
                             </artifactSet>
                             <relocations>
                                 <relocation>
-                                    <pattern>com.ruoyi</pattern>
-                                    <shadedPattern>com.costplatform.lite.internal.ruoyi</shadedPattern>
+                                    <pattern>com.hwfan</pattern>
+                                    <shadedPattern>com.costplatform.lite.internal.hwfan</shadedPattern>
                                 </relocation>
                             </relocations>
                             <createDependencyReducedPom>false</createDependencyReducedPom>

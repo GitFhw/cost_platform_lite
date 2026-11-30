@@ -1,7 +1,7 @@
 package com.costplatform.lite.starter;
 
-import com.ruoyi.lite.web.CostLiteAdminTokenInterceptor;
-import com.ruoyi.lite.web.CostLiteOperatorInterceptor;
+import com.hwfan.lite.web.CostLiteAdminTokenInterceptor;
+import com.hwfan.lite.web.CostLiteOperatorInterceptor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;

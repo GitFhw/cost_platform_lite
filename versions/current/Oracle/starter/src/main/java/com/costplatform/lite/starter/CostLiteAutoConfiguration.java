@@ -1,9 +1,9 @@
 package com.costplatform.lite.starter;
 
-import com.ruoyi.lite.config.CostLiteHttpConfig;
-import com.ruoyi.lite.config.CostLiteProperties;
-import com.ruoyi.lite.config.CostLiteThreadPoolConfig;
-import com.ruoyi.lite.config.CostLiteHostCompatibilityConfiguration;
+import com.hwfan.lite.config.CostLiteHttpConfig;
+import com.hwfan.lite.config.CostLiteProperties;
+import com.hwfan.lite.config.CostLiteThreadPoolConfig;
+import com.hwfan.lite.config.CostLiteHostCompatibilityConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -36,18 +36,18 @@ import org.springframework.context.annotation.Import;
         CostLiteHostCompatibilityConfiguration.class
 })
 @ComponentScan(basePackages = {
-        "com.ruoyi.common.config",
-        "com.ruoyi.common.core.redis",
-        "com.ruoyi.common.utils.spring",
-        "com.ruoyi.lite.controller",
-        "com.ruoyi.lite.dictionary",
-        "com.ruoyi.lite.option",
-        "com.ruoyi.lite.plugin",
-        "com.ruoyi.lite.service",
-        "com.ruoyi.lite.web",
-        "com.ruoyi.system.config.cost",
-        "com.ruoyi.system.service.cost",
-        "com.ruoyi.system.service.impl.cost"
+        "com.hwfan.common.config",
+        "com.hwfan.common.core.redis",
+        "com.hwfan.common.utils.spring",
+        "com.hwfan.lite.controller",
+        "com.hwfan.lite.dictionary",
+        "com.hwfan.lite.option",
+        "com.hwfan.lite.plugin",
+        "com.hwfan.lite.service",
+        "com.hwfan.lite.web",
+        "com.hwfan.system.config.cost",
+        "com.hwfan.system.service.cost",
+        "com.hwfan.system.service.impl.cost"
 })
 public class CostLiteAutoConfiguration {
 }

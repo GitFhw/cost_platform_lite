@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
 PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.system.mapper.cost.CostVariableGroupMapper">
+<mapper namespace="com.hwfan.system.mapper.cost.CostVariableGroupMapper">
 
-    <resultMap id="CostVariableGroupResult" type="com.ruoyi.system.domain.cost.CostVariableGroup">
+    <resultMap id="CostVariableGroupResult" type="com.hwfan.system.domain.cost.CostVariableGroup">
         <id property="groupId" column="group_id" />
         <result property="sceneId" column="scene_id" />
         <result property="sceneCode" column="scene_code" />
@@ -68,13 +68,13 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         </where>
     </sql>
 
-    <select id="selectVariableGroupList" parameterType="com.ruoyi.system.domain.cost.CostVariableGroup" resultMap="CostVariableGroupResult">
+    <select id="selectVariableGroupList" parameterType="com.hwfan.system.domain.cost.CostVariableGroup" resultMap="CostVariableGroupResult">
         <include refid="selectVariableGroupVo"/>
         <include refid="groupWhere"/>
         order by s.scene_name asc, g.sort_no asc, g.group_id asc
     </select>
 
-    <select id="selectVariableGroupOptions" parameterType="com.ruoyi.system.domain.cost.CostVariableGroup" resultMap="CostVariableGroupResult">
+    <select id="selectVariableGroupOptions" parameterType="com.hwfan.system.domain.cost.CostVariableGroup" resultMap="CostVariableGroupResult">
         <include refid="selectVariableGroupVo"/>
         <include refid="groupWhere"/>
         order by s.scene_name asc, g.sort_no asc, g.group_id asc

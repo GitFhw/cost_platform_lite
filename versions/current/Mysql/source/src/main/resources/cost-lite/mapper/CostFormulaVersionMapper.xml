@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
 PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.system.mapper.cost.CostFormulaVersionMapper">
+<mapper namespace="com.hwfan.system.mapper.cost.CostFormulaVersionMapper">
 
-    <resultMap id="CostFormulaVersionResult" type="com.ruoyi.system.domain.cost.CostFormulaVersion">
+    <resultMap id="CostFormulaVersionResult" type="com.hwfan.system.domain.cost.CostFormulaVersion">
         <id property="versionId" column="version_id" />
         <result property="formulaId" column="formula_id" />
         <result property="sceneId" column="scene_id" />

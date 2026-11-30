@@ -46,7 +46,7 @@ logging:
   level:
     root: INFO
     com.costplatform.lite: INFO
-    com.costplatform.lite.internal.ruoyi.lite: INFO
-    com.costplatform.lite.internal.ruoyi.system.service.impl.cost: INFO
+    com.costplatform.lite.internal.hwfan.lite: INFO
+    com.costplatform.lite.internal.hwfan.system.service.impl.cost: INFO
     org.springframework.jdbc: WARN
     org.mybatis: WARN

@@ -75,8 +75,8 @@
                             <target>
                                 <replace dir="${project.build.outputDirectory}/cost-lite/mapper"
                                          encoding="UTF-8"
-                                         token="com.ruoyi."
-                                         value="com.costplatform.lite.internal.ruoyi.">
+                                         token="com.hwfan."
+                                         value="com.costplatform.lite.internal.hwfan.">
                                     <include name="**/*.xml"/>
                                 </replace>
                             </target>
@@ -102,8 +102,8 @@
                             </artifactSet>
                             <relocations>
                                 <relocation>
-                                    <pattern>com.ruoyi</pattern>
-                                    <shadedPattern>com.costplatform.lite.internal.ruoyi</shadedPattern>
+                                    <pattern>com.hwfan</pattern>
+                                    <shadedPattern>com.costplatform.lite.internal.hwfan</shadedPattern>
                                 </relocation>
                             </relocations>
                             <createDependencyReducedPom>false</createDependencyReducedPom>

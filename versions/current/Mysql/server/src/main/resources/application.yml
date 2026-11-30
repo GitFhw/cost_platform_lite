@@ -37,7 +37,7 @@ server:
 
 mybatis-plus:
   mapper-locations: classpath*:cost-lite/mapper/**/*Mapper.xml
-  type-aliases-package: com.ruoyi.system.domain,com.ruoyi.common.core.domain
+  type-aliases-package: com.hwfan.system.domain,com.hwfan.common.core.domain
 
 cost:
   dispatch:
@@ -66,8 +66,8 @@ cost:
 logging:
   level:
     root: INFO
-    com.ruoyi.lite: INFO
-    com.ruoyi.system.service.impl.cost: INFO
+    com.hwfan.lite: INFO
+    com.hwfan.system.service.impl.cost: INFO
     org.springframework.jdbc: WARN
     org.mybatis: WARN
 

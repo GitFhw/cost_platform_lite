@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
 PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.system.mapper.cost.CostRuleMapper">
+<mapper namespace="com.hwfan.system.mapper.cost.CostRuleMapper">
 
-    <resultMap id="CostRuleResult" type="com.ruoyi.system.domain.cost.CostRule">
+    <resultMap id="CostRuleResult" type="com.hwfan.system.domain.cost.CostRule">
         <id property="ruleId" column="rule_id" />
         <result property="sceneId" column="scene_id" />
         <result property="feeId" column="fee_id" />
@@ -39,7 +39,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="updateTime" column="update_time" />
     </resultMap>
 
-    <resultMap id="CostRuleConditionResult" type="com.ruoyi.system.domain.cost.CostRuleCondition">
+    <resultMap id="CostRuleConditionResult" type="com.hwfan.system.domain.cost.CostRuleCondition">
         <id property="conditionId" column="condition_id" />
         <result property="sceneId" column="scene_id" />
         <result property="ruleId" column="rule_id" />
@@ -57,7 +57,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="remark" column="remark" />
     </resultMap>
 
-    <resultMap id="CostRuleTierResult" type="com.ruoyi.system.domain.cost.CostRuleTier">
+    <resultMap id="CostRuleTierResult" type="com.hwfan.system.domain.cost.CostRuleTier">
         <id property="tierId" column="tier_id" />
         <result property="sceneId" column="scene_id" />
         <result property="ruleId" column="rule_id" />
@@ -154,13 +154,13 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         </where>
     </sql>
 
-    <select id="selectRuleList" parameterType="com.ruoyi.system.domain.cost.CostRule" resultMap="CostRuleResult">
+    <select id="selectRuleList" parameterType="com.hwfan.system.domain.cost.CostRule" resultMap="CostRuleResult">
         <include refid="selectRuleVo" />
         <include refid="ruleWhere" />
         order by r.priority desc, r.sort_no asc, r.rule_id desc
     </select>
 
-    <select id="selectRuleStats" parameterType="com.ruoyi.system.domain.cost.CostRule" resultMap="CostRuleStatsResult">
+    <select id="selectRuleStats" parameterType="com.hwfan.system.domain.cost.CostRule" resultMap="CostRuleStatsResult">
         select count(1) as ruleCount,
                coalesce(sum(case when r.status = '0' then 1 else 0 end), 0) as enabledRuleCount,
                coalesce(sum(case when r.rule_type = 'TIER_RATE' then 1 else 0 end), 0) as tierRuleCount,
@@ -171,7 +171,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <include refid="ruleWhere" />
     </select>
 
-    <select id="selectRuleGovernanceCheck" parameterType="Long" resultType="com.ruoyi.system.domain.vo.CostRuleGovernanceCheckVo">
+    <select id="selectRuleGovernanceCheck" parameterType="Long" resultType="com.hwfan.system.domain.vo.CostRuleGovernanceCheckVo">
         select r.rule_id as ruleId,
                r.scene_id as sceneId,
                r.fee_id as feeId,

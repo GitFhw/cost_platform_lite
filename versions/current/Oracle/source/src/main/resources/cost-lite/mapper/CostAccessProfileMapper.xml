@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
 PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.system.mapper.cost.CostAccessProfileMapper">
+<mapper namespace="com.hwfan.system.mapper.cost.CostAccessProfileMapper">
 
-    <resultMap id="CostAccessProfileResult" type="com.ruoyi.system.domain.cost.CostAccessProfile">
+    <resultMap id="CostAccessProfileResult" type="com.hwfan.system.domain.cost.CostAccessProfile">
         <id property="profileId" column="profile_id" />
         <result property="sceneId" column="scene_id" />
         <result property="feeId" column="fee_id" />
@@ -112,7 +112,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         </where>
     </sql>
 
-    <select id="selectAccessProfileList" parameterType="com.ruoyi.system.domain.cost.CostAccessProfile" resultMap="CostAccessProfileResult">
+    <select id="selectAccessProfileList" parameterType="com.hwfan.system.domain.cost.CostAccessProfile" resultMap="CostAccessProfileResult">
         <include refid="selectAccessProfileVo"/>
         <include refid="accessProfileWhere"/>
         order by p.sort_no asc, p.profile_id desc

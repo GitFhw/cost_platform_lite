@@ -2,8 +2,8 @@ package com.costplatform.lite.starter;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
-import com.ruoyi.lite.config.CostLiteOracleSqlInterceptor;
-import com.ruoyi.lite.config.CostLiteProperties;
+import com.hwfan.lite.config.CostLiteOracleSqlInterceptor;
+import com.hwfan.lite.config.CostLiteProperties;
 import org.apache.ibatis.type.JdbcType;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -31,7 +31,7 @@ import javax.sql.DataSource;
 @ConditionalOnProperty(prefix = "cost.lite.embedded", name = "enabled", havingValue = "true", matchIfMissing = true)
 @ConditionalOnBean(name = "costLiteDataSource")
 @MapperScan(
-        basePackages = "com.ruoyi.system.mapper",
+        basePackages = "com.hwfan.system.mapper",
         nameGenerator = CostLiteMapperBeanNameGenerator.class,
         sqlSessionFactoryRef = "costLiteSqlSessionFactory")
 public class CostLiteEmbeddedPersistenceConfiguration {
@@ -42,7 +42,7 @@ public class CostLiteEmbeddedPersistenceConfiguration {
         DataSource dataSource = getCostLiteDataSource(beanFactory);
         MybatisSqlSessionFactoryBean factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(dataSource);
-        factory.setTypeAliasesPackage("com.ruoyi.system.domain,com.ruoyi.common.core.domain");
+        factory.setTypeAliasesPackage("com.hwfan.system.domain,com.hwfan.common.core.domain");
         Resource[] mapperResources = new PathMatchingResourcePatternResolver()
                 .getResources("classpath*:cost-lite/mapper/**/*Mapper.xml");
         factory.setMapperLocations(mapperResources);

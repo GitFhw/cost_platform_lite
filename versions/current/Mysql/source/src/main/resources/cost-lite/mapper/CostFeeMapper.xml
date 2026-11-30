@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
 PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.system.mapper.cost.CostFeeMapper">
+<mapper namespace="com.hwfan.system.mapper.cost.CostFeeMapper">
 
-    <resultMap id="CostFeeResult" type="com.ruoyi.system.domain.cost.CostFeeItem">
+    <resultMap id="CostFeeResult" type="com.hwfan.system.domain.cost.CostFeeItem">
         <id property="feeId" column="fee_id" />
         <result property="sceneId" column="scene_id" />
         <result property="sceneCode" column="scene_code" />
@@ -90,19 +90,19 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         </where>
     </sql>
 
-    <select id="selectFeeList" parameterType="com.ruoyi.system.domain.cost.CostFeeItem" resultMap="CostFeeResult">
+    <select id="selectFeeList" parameterType="com.hwfan.system.domain.cost.CostFeeItem" resultMap="CostFeeResult">
         <include refid="selectFeeVo"/>
         <include refid="feeWhere"/>
         order by f.update_time desc, f.fee_id desc
     </select>
 
-    <select id="selectFeeOptions" parameterType="com.ruoyi.system.domain.cost.CostFeeItem" resultMap="CostFeeResult">
+    <select id="selectFeeOptions" parameterType="com.hwfan.system.domain.cost.CostFeeItem" resultMap="CostFeeResult">
         <include refid="selectFeeVo"/>
         <include refid="feeWhere"/>
         order by s.scene_name asc, f.sort_no asc, f.fee_id asc
     </select>
 
-    <select id="selectFeeStats" parameterType="com.ruoyi.system.domain.cost.CostFeeItem" resultMap="CostFeeStatsResult">
+    <select id="selectFeeStats" parameterType="com.hwfan.system.domain.cost.CostFeeItem" resultMap="CostFeeStatsResult">
         select count(1) as feeCount,
                coalesce(sum(case when f.status = '0' then 1 else 0 end), 0) as enabledFeeCount,
                count(distinct f.scene_id) as sceneCoverageCount
@@ -111,7 +111,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <include refid="feeWhere"/>
     </select>
 
-    <select id="selectFeeGovernanceCheck" parameterType="Long" resultType="com.ruoyi.system.domain.vo.CostFeeGovernanceCheckVo">
+    <select id="selectFeeGovernanceCheck" parameterType="Long" resultType="com.hwfan.system.domain.vo.CostFeeGovernanceCheckVo">
         select f.fee_id as feeId,
                f.scene_id as sceneId,
                s.scene_code as sceneCode,
@@ -200,7 +200,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         where f.fee_id = #{feeId}
     </select>
 
-    <select id="selectFeeVariableContracts" parameterType="Long" resultType="com.ruoyi.system.domain.vo.CostFeeVariableContractVo">
+    <select id="selectFeeVariableContracts" parameterType="Long" resultType="com.hwfan.system.domain.vo.CostFeeVariableContractVo">
         select rel.rel_id as relId,
                rel.scene_id as sceneId,
                rel.fee_id as feeId,
@@ -230,7 +230,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         order by rel.sort_no asc, rel.rel_id asc
     </select>
 
-    <select id="selectFeeRuleSummaries" parameterType="Long" resultType="com.ruoyi.system.domain.vo.CostFeeRuleSummaryVo">
+    <select id="selectFeeRuleSummaries" parameterType="Long" resultType="com.hwfan.system.domain.vo.CostFeeRuleSummaryVo">
         select r.rule_id as ruleId,
                r.scene_id as sceneId,
                r.fee_id as feeId,
@@ -250,7 +250,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         limit 20
     </select>
 
-    <select id="selectFeePublishRefs" parameterType="Long" resultType="com.ruoyi.system.domain.vo.CostFeePublishRefVo">
+    <select id="selectFeePublishRefs" parameterType="Long" resultType="com.hwfan.system.domain.vo.CostFeePublishRefVo">
         select ver.version_id as versionId,
                ver.scene_id as sceneId,
                ver.version_no as versionNo,
@@ -268,7 +268,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         limit 20
     </select>
 
-    <select id="selectFeeResultRefs" parameterType="Long" resultType="com.ruoyi.system.domain.vo.CostFeeResultRefVo">
+    <select id="selectFeeResultRefs" parameterType="Long" resultType="com.hwfan.system.domain.vo.CostFeeResultRefVo">
         select l.result_id as resultId,
                l.task_id as taskId,
                l.version_id as versionId,

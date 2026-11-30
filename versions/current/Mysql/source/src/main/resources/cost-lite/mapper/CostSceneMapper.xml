@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
 PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.ruoyi.system.mapper.cost.CostSceneMapper">
+<mapper namespace="com.hwfan.system.mapper.cost.CostSceneMapper">
 
-    <resultMap id="CostSceneResult" type="com.ruoyi.system.domain.cost.CostScene">
+    <resultMap id="CostSceneResult" type="com.hwfan.system.domain.cost.CostScene">
         <id property="sceneId" column="scene_id" />
         <result property="sceneCode" column="scene_code" />
         <result property="sceneName" column="scene_name" />
@@ -69,19 +69,19 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         </where>
     </sql>
 
-    <select id="selectSceneList" parameterType="com.ruoyi.system.domain.cost.CostScene" resultMap="CostSceneResult">
+    <select id="selectSceneList" parameterType="com.hwfan.system.domain.cost.CostScene" resultMap="CostSceneResult">
         <include refid="selectSceneVo"/>
         <include refid="sceneWhere"/>
         order by s.update_time desc, s.scene_id desc
     </select>
 
-    <select id="selectSceneOptions" parameterType="com.ruoyi.system.domain.cost.CostScene" resultMap="CostSceneResult">
+    <select id="selectSceneOptions" parameterType="com.hwfan.system.domain.cost.CostScene" resultMap="CostSceneResult">
         <include refid="selectSceneVo"/>
         <include refid="sceneWhere"/>
         order by s.scene_name asc, s.scene_id asc
     </select>
 
-    <select id="selectSceneStats" parameterType="com.ruoyi.system.domain.cost.CostScene" resultMap="CostSceneStatsResult">
+    <select id="selectSceneStats" parameterType="com.hwfan.system.domain.cost.CostScene" resultMap="CostSceneStatsResult">
         select count(1) as sceneCount,
                coalesce(sum(case when s.status = '0' then 1 else 0 end), 0) as enabledSceneCount,
                count(distinct case when length(trim(s.business_domain)) > 0 then s.business_domain end) as businessDomainCount
@@ -89,7 +89,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <include refid="sceneWhere"/>
     </select>
 
-    <select id="selectSceneGovernanceCheck" parameterType="Long" resultType="com.ruoyi.system.domain.vo.CostSceneGovernanceCheckVo">
+    <select id="selectSceneGovernanceCheck" parameterType="Long" resultType="com.hwfan.system.domain.vo.CostSceneGovernanceCheckVo">
         select s.scene_id as sceneId,
                s.scene_code as sceneCode,
                s.scene_name as sceneName,
@@ -118,7 +118,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         where s.scene_id = #{sceneId}
     </select>
 
-    <select id="selectRecentSceneTasks" parameterType="Long" resultType="com.ruoyi.system.domain.vo.CostSceneRecentTaskVo">
+    <select id="selectRecentSceneTasks" parameterType="Long" resultType="com.hwfan.system.domain.vo.CostSceneRecentTaskVo">
         select t.task_id as taskId,
                t.task_no as taskNo,
                t.scene_id as sceneId,
