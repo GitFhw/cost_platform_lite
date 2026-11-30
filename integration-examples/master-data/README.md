@@ -4,11 +4,11 @@
 
 ## 文件归属
 
-- 计费核心 JAR：`CostLiteMasterDataClient`、`CostLiteBusinessDictionaryClient` 及其选项适配、工作台查询和计费逻辑。它们位于 `Mysql/source` 或 `Oracle/source`，不需要复制进业务系统源码。
+- 计费核心 JAR：`CostLiteMasterDataClient`、`CostLiteBusinessDictionaryClient` 及其选项适配、工作台查询和计费逻辑。现有源码位于 `versions/current/Mysql/source` 或 `versions/current/Oracle/source`，不需要复制进业务系统源码。
 - 业务系统源码：本目录的 Controller、注解、注册器、Service 和适配器是集成模板，不会自动打进计费核心 JAR。开发人员复制并按项目修改业务查询和字段转换。目录 Controller、注解和注册器可按模板使用；业务 Controller 和 Service 需要扩展真实主数据。
 - 同进程集成：使用 `MasterDataLocalAdapter`，通过 Java 方法调用目录和主数据查询；业务字典参考 `BusinessDictionaryAdapter` 对接实际服务。不要同时注册 `MasterDataFeignAdapter`，否则会出现多个主数据客户端。
 - 跨服务集成：如确有需要，可使用 `MasterDataFeignAdapter` 或项目自己的 HTTP 客户端代替本地适配器。Feign 示例不是同进程集成的必需文件。
-- `Mysql/server` 和 `Oracle/server` 的 `local-demo` 示例数据属于独立服务演示，仅显式启用该 profile 时使用；它们不属于嵌入式计费核心 JAR，不能当成真实业务数据。
+- `versions/current/Mysql/server` 和 `versions/current/Oracle/server` 的 `local-demo` 示例数据属于独立服务演示，仅显式启用该 profile 时使用；它们不属于嵌入式计费核心 JAR，不能当成真实业务数据。
 
 ## 集成步骤
 

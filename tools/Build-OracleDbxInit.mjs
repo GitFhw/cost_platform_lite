@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const root = resolve(import.meta.dirname, '..');
+const root = resolve(import.meta.dirname, '..', 'versions', 'current');
 const input = readFileSync(resolve(root, 'Oracle/sql/cost-lite-init.sql'), 'utf8').replace(/\r\n/g, '\n');
 const expression = /^CREATE TABLE\s+[\s\S]*?^\);|^BEGIN\s*\n[\s\S]*?^END;\s*\n\/|^MERGE INTO\s+[\s\S]*?;/gm;
 const statements = [...input.matchAll(expression)].map(match => match[0]);

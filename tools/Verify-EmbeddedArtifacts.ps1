@@ -5,6 +5,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$RepositoryRoot = Join-Path $RepositoryRoot 'versions\current'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Get-ZipEntryText {

@@ -33,9 +33,9 @@
 
 ### 2.1 Jar 源码和构建边界
 
-- 本交付仓库已经分别保存 `Mysql/source/` 和 `Oracle/source/`，它们是我们后续维护核心 Jar 的源码目录，不是目标业务项目的迁移内容。
+- 本交付仓库已经分别保存 `versions/current/Mysql/source/` 和 `versions/current/Oracle/source/`，它们是我们后续维护核心 Jar 的源码目录，不是目标业务项目的迁移内容。
 - MySQL 嵌入迁移只发布并引用 `cost-lite-core-mysql` 和 `cost-lite-starter-mysql`；Oracle 嵌入迁移只发布并引用 `cost-lite-core-oracle` 和 `cost-lite-starter-oracle`。兼容迁移才使用对应 `runtime/cost-lite-server-1.0.0.jar`，并核对 `runtime/SHA256SUMS`。
-- 发生核心升级时，MySQL 在本仓库执行 `mvn -f Mysql/pom.xml clean install -DskipTests`，Oracle 执行 `mvn -f Oracle/pom.xml clean install -DskipTests`；完成数据库、接口和前端回归后再发布对应制品。
+- 发生核心升级时，MySQL 在本仓库执行 `mvn -f versions/current/Mysql/pom.xml clean install -DskipTests`，Oracle 执行 `mvn -f versions/current/Oracle/pom.xml clean install -DskipTests`；完成数据库、接口和前端回归后再发布对应制品。
 - 任何 `source/target/`、`.class`、日志和临时文件都不能提交；不要下载、反编译或复制完整母体工程，也不要在客户业务项目中重新编译计费核心。
 
 ## 三、开始前的检查
@@ -109,8 +109,8 @@ cost:
 
 只在目标 Schema 为空时，按数据库类型执行一份完整初始化脚本一次：
 
-- MySQL：`Mysql/sql/cost-lite-init.sql`
-- Oracle：`Oracle/sql/cost-lite-init.sql`
+- MySQL：`versions/current/Mysql/sql/cost-lite-init.sql`
+- Oracle：`versions/current/Oracle/sql/cost-lite-init.sql`
 
 独立核算库在计费服务部署流程中初始化；同库版本只在用户明确选择后，才把脚本执行到宿主业务库。脚本一次创建配置、试算、正式核算和开放接口所需表，不写入场景、费目、要素或业务样本。该脚本不是升级脚本；目标 Schema 已有 `cost_*` 表时不得再次执行，也不要拼接额外迁移文件。
 
@@ -129,7 +129,7 @@ cost:
 同库版本：连接客户业务库执行对应 SQL，Starter 复用宿主 DataSource；宿主原有业务表无需迁移。
 ```
 
-只有同库版本可以在业务库执行：MySQL 使用 `mysql -h <host> -P <port> -u <user> -p <database> < Mysql/sql/cost-lite-init.sql`；Oracle 使用 SQL*Plus/SQLcl 登录目标 Schema 后执行 `@Oracle/sql/cost-lite-init.sql`。分离版本的业务库禁止执行初始化脚本。执行前必须确认目标 Schema 为空；已有同名表时停止，不得覆盖或重复执行。
+只有同库版本可以在业务库执行：MySQL 使用 `mysql -h <host> -P <port> -u <user> -p <database> < versions/current/Mysql/sql/cost-lite-init.sql`；Oracle 使用 SQL*Plus/SQLcl 登录目标 Schema 后执行 `@versions/current/Oracle/sql/cost-lite-init.sql`。分离版本的业务库禁止执行初始化脚本。执行前必须确认目标 Schema 为空；已有同名表时停止，不得覆盖或重复执行。
 
 ### 4.2.1 类型化规则与动态矩阵约定
 
@@ -175,7 +175,7 @@ POST   /cost/run/fee/calculate
 
 ## 五、前端迁移要求
 
-1. 使用交付包 `Front/` 中的页面和 `costLiteApi.ts`，不要从母体前端复制无关页面。
+1. 使用交付包 `versions/current/Front/` 中的页面和 `costLiteApi.ts`，不要从母体前端复制无关页面。
 2. 前端 API 使用宿主同源的 `/cost` 路径，嵌入 Starter 或独立 Jar 直连时使用 `routeMode: "runtime"`，旧版 HTTP Starter 代理时使用 `routeMode: "proxy"`；不能把数据库地址或 Token 打进浏览器包。
 3. 按目标项目现有路由、菜单、布局、登录和组件库约定接入 `CostLiteWorkbench.vue`。
 4. 菜单只增加一个轻量计费工作台入口；不要复制母体整套菜单树。
@@ -236,10 +236,10 @@ records[*].result.feeResults
 完成后只提交以下内容：
 
 - 目标项目需要复制或引用的 Starter/Client 集成入口代码。
-- `Front/` 前端集成代码和接入说明。
+- `versions/current/Front/` 前端集成代码和接入说明。
 - 当前数据库类型对应的初始化 SQL。
 - MySQL 或 Oracle 对应的运行 Jar、校验和、启动模板。
-- `Mysql/source/` 或 `Oracle/source/` 中对应的可维护核心源码，仅用于本交付仓库后续开发和打包，不复制到目标项目。
+- `versions/current/Mysql/source/` 或 `versions/current/Oracle/source/` 中对应的可维护核心源码，仅用于本交付仓库后续开发和打包，不复制到目标项目。
 - 集成配置模板、菜单/权限接入说明、API 文档和本次验证记录。
 
 严禁提交：
