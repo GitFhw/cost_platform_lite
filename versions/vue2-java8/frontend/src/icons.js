@@ -1,0 +1,16 @@
+export const Coin = { name: 'CostIconCoin', render(h) { return h('i', { class: 'el-icon-coin' }) } }
+export const CopyDocument = { name: 'CostIconCopyDocument', render(h) { return h('i', { class: 'el-icon-copy-document' }) } }
+export const Connection = { name: 'CostIconConnection', render(h) { return h('i', { class: 'el-icon-connection' }) } }
+export const Delete = { name: 'CostIconDelete', render(h) { return h('i', { class: 'el-icon-delete' }) } }
+export const DocumentChecked = { name: 'CostIconDocumentChecked', render(h) { return h('i', { class: 'el-icon-document-checked' }) } }
+export const Edit = { name: 'CostIconEdit', render(h) { return h('i', { class: 'el-icon-edit' }) } }
+export const Link = { name: 'CostIconLink', render(h) { return h('i', { class: 'el-icon-link' }) } }
+export const Plus = { name: 'CostIconPlus', render(h) { return h('i', { class: 'el-icon-plus' }) } }
+export const Promotion = { name: 'CostIconPromotion', render(h) { return h('i', { class: 'el-icon-position' }) } }
+export const Refresh = { name: 'CostIconRefresh', render(h) { return h('i', { class: 'el-icon-refresh' }) } }
+export const Search = { name: 'CostIconSearch', render(h) { return h('i', { class: 'el-icon-search' }) } }
+export const Setting = { name: 'CostIconSetting', render(h) { return h('i', { class: 'el-icon-setting' }) } }
+export const Tickets = { name: 'CostIconTickets', render(h) { return h('i', { class: 'el-icon-tickets' }) } }
+export const VideoPlay = { name: 'CostIconVideoPlay', render(h) { return h('i', { class: 'el-icon-video-play' }) } }
+export const View = { name: 'CostIconView', render(h) { return h('i', { class: 'el-icon-view' }) } }
+export const Warning = { name: 'CostIconWarning', render(h) { return h('i', { class: 'el-icon-warning' }) } }

@@ -1,0 +1,24 @@
+{
+  "name": "@costplatform/cost-lite-vue2",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Vue 2 轻量计费工作台",
+  "scripts": {
+    "test": "node --test test/*.test.cjs"
+  },
+  "peerDependencies": {
+    "@vue/composition-api": "^1.6.1",
+    "element-ui": "2.15.7",
+    "vue": "2.6.14"
+  },
+  "dependencies": {
+    "ace-builds": "1.43.6",
+    "js-beautify": "1.13.0"
+  },
+  "devDependencies": {
+    "vue": "2.6.14",
+    "vue-template-es2015-compiler": "1.9.1",
+    "vue-template-compiler": "2.6.14"
+  }
+}
