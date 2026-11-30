@@ -56,7 +56,7 @@ const warningItems = computed(() => Array.isArray(precheckResult.value.warningIt
 const details = computed(() => Array.isArray(taskDetail.value.details) ? taskDetail.value.details : []);
 const activeTask = computed(() => taskDetail.value.task || {});
 
-function api(): CostLiteApi {
+function getApi(): CostLiteApi {
   if (!resolvedApi.value) throw new Error("尚未配置轻量计费 API");
   return resolvedApi.value;
 }
@@ -79,8 +79,8 @@ async function initialize(): Promise<void> {
   pageError.value = "";
   try {
     const [page, bootstrap] = await Promise.all([
-      api().listScenes({ pageNum: 1, pageSize: 100 }),
-      api().bootstrap(),
+      getApi().listScenes({ pageNum: 1, pageSize: 100 }),
+      getApi().bootstrap(),
     ]);
     scenes.value = page.rows;
     formalEnabled.value = Boolean(bootstrap.formalEnabled);
@@ -99,7 +99,7 @@ async function loadInputTemplate(): Promise<void> {
   if (!form.sceneId) return ElMessage.warning("请先选择场景。");
   loading.template = true;
   try {
-    const result = await api().getInputTemplate(form.sceneId);
+    const result = await getApi().getInputTemplate(form.sceneId);
     const value = typeof result.inputJson === "string" ? JSON.parse(result.inputJson) : result.inputJson || {};
     const normalized = form.mode === "batch" && !Array.isArray(value) ? [value] : form.mode === "single" && Array.isArray(value) ? value[0] || {} : value;
     form.inputJson = JSON.stringify(normalized, null, 2);
@@ -127,7 +127,7 @@ async function runPrecheck(): Promise<void> {
   if (!canPrecheck.value) return ElMessage.warning(inputShapeMessage.value || "请先填写完整的核算输入。");
   loading.precheck = true;
   try {
-    precheckResult.value = await api().precheckTask!(taskPayload());
+    precheckResult.value = await getApi().precheckTask!(taskPayload());
     if (precheckResult.value.passed) ElMessage.success(String(precheckResult.value.message || "预检查通过"));
     else ElMessage.warning(String(precheckResult.value.message || "预检查存在阻断项"));
   } catch (error) {
@@ -148,7 +148,7 @@ async function submitFormalTask(): Promise<void> {
   } catch { return; }
   loading.submit = true;
   try {
-    const response = await api().submitTask(taskPayload());
+    const response = await getApi().submitTask(taskPayload());
     const task = response.task || response;
     ElMessage.success("正式核算任务已提交。");
     taskQuery.billMonth = form.billMonth;

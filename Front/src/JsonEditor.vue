@@ -23,7 +23,7 @@
         <el-button v-if="allowFullscreen" link type="primary" @click="toggleFullscreen">
           {{ isFullscreen ? '退出全屏' : '全屏' }}
         </el-button>
-        <el-button v-if="!isReadOnly && clearable" link type="danger" @click="handleClear">清空</el-button>
+        <el-button v-if="!isReadOnly && clearable" class="json-editor__clear" link type="danger" @click="handleClear">清空</el-button>
       </div>
     </div>
 
@@ -44,7 +44,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import ace from 'ace-builds/src-noconflict/ace'
 import 'ace-builds/src-noconflict/ext-language_tools'
@@ -169,6 +169,8 @@ const statusMessage = ref('')
 const isFullscreen = ref(false)
 let resizeObserver
 let syncingEditor = false
+let fullscreenPlaceholder
+let previousBodyOverflow
 
 const isReadOnly = computed(() => props.readonly || props.disabled)
 const isJsonLanguage = computed(() => normalizeLanguage(props.lang) === 'json')
@@ -196,7 +198,7 @@ const visibleMessage = computed(() => {
 
 const editorStyle = computed(() => ({
   width: normalizeSize(props.width),
-  height: isFullscreen.value ? 'calc(100vh - 178px)' : resolveHeight()
+  height: isFullscreen.value ? '100%' : resolveHeight()
 }))
 
 watch(
@@ -247,9 +249,17 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  restoreFullscreenRoot()
   resizeObserver?.disconnect()
   editor.value?.destroy()
   editor.value?.container?.remove()
+})
+
+onDeactivated(() => {
+  if (isFullscreen.value) {
+    isFullscreen.value = false
+    restoreFullscreenRoot()
+  }
 })
 
 function initEditor() {
@@ -412,8 +422,29 @@ function handleClear() {
 }
 
 function toggleFullscreen() {
-  isFullscreen.value = !isFullscreen.value
+  if (isFullscreen.value) {
+    isFullscreen.value = false
+    restoreFullscreenRoot()
+  } else if (rootRef.value?.parentNode) {
+    fullscreenPlaceholder = document.createComment('json-editor-fullscreen')
+    rootRef.value.parentNode.insertBefore(fullscreenPlaceholder, rootRef.value)
+    previousBodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    document.body.appendChild(rootRef.value)
+    isFullscreen.value = true
+  }
   nextTick(resizeEditor)
+}
+
+function restoreFullscreenRoot() {
+  if (!fullscreenPlaceholder) return
+  if (fullscreenPlaceholder.parentNode && rootRef.value) {
+    fullscreenPlaceholder.parentNode.insertBefore(rootRef.value, fullscreenPlaceholder)
+  }
+  fullscreenPlaceholder.remove()
+  fullscreenPlaceholder = undefined
+  document.body.style.overflow = previousBodyOverflow || ''
+  previousBodyOverflow = undefined
 }
 
 function setEditorText(value, options = {}) {
@@ -562,10 +593,10 @@ function resolveHeight() {
   align-items: center;
   gap: 12px;
   padding: 8px 10px;
-  border: 1px solid var(--el-border-color);
+  border: 1px solid var(--el-border-color, #dcdfe6);
   border-bottom: 0;
   border-radius: 8px 8px 0 0;
-  background: var(--el-fill-color-lighter);
+  background: var(--el-fill-color-lighter, #f5f7fa);
 }
 
 .json-editor__title {
@@ -574,7 +605,7 @@ function resolveHeight() {
   flex: 1 1 240px;
   gap: 8px;
   min-width: 0;
-  color: var(--el-text-color-primary);
+  color: var(--el-text-color-primary, #303133);
   font-weight: 600;
 }
 
@@ -587,13 +618,15 @@ function resolveHeight() {
   min-width: 0;
 }
 
+.json-editor__actions .json-editor__clear { color: var(--el-color-danger, #f56c6c); }
+
 .json-editor__body {
   position: relative;
   min-width: 0;
-  border: 1px solid var(--el-border-color);
+  border: 1px solid var(--el-border-color, #dcdfe6);
   border-radius: 8px;
   overflow: hidden;
-  background: var(--el-bg-color-overlay);
+  background: var(--el-bg-color-overlay, #fff);
 }
 
 .json-editor__body.has-toolbar {
@@ -611,7 +644,7 @@ function resolveHeight() {
   z-index: 2;
   top: 10px;
   left: 52px;
-  color: var(--el-text-color-placeholder);
+  color: var(--el-text-color-placeholder, #a8abb2);
   font-size: 13px;
   pointer-events: none;
 }
@@ -635,30 +668,30 @@ function resolveHeight() {
 }
 
 .json-editor__message.is-success {
-  color: var(--el-color-success);
+  color: var(--el-color-success, #67c23a);
 }
 
 .json-editor__message.is-danger {
-  color: var(--el-color-danger);
+  color: var(--el-color-danger, #f56c6c);
 }
 
 .json-editor__message.is-warning {
-  color: var(--el-color-warning);
+  color: var(--el-color-warning, #e6a23c);
 }
 
 .json-editor__message.is-info {
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-secondary, #909399);
 }
 
 .json-editor__counter {
   flex: none;
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-secondary, #909399);
   font-size: 12px;
   line-height: 1.5;
 }
 
 .json-editor__counter.is-overflow {
-  color: var(--el-color-danger);
+  color: var(--el-color-danger, #f56c6c);
 }
 
 .json-editor.is-compact .json-editor__toolbar { padding: 6px 8px; gap: 6px 10px; }
@@ -674,13 +707,16 @@ function resolveHeight() {
   position: fixed;
   z-index: 3000;
   inset: 24px;
+  box-sizing: border-box;
+  width: auto;
+  max-width: none;
   display: flex;
   flex-direction: column;
   padding: 16px;
   border-radius: 12px;
-  background: var(--el-bg-color-overlay);
-  box-shadow: var(--el-box-shadow-dark);
+  background: var(--el-bg-color-overlay, #fff);
+  box-shadow: var(--el-box-shadow-dark, 0 8px 32px rgba(0, 0, 0, .24));
 
 }
-.json-editor.is-fullscreen .json-editor__body { flex: 1; }
+.json-editor.is-fullscreen .json-editor__body { flex: 1; min-height: 0; }
 </style>

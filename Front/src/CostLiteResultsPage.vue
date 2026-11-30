@@ -42,7 +42,7 @@ const inputFields = computed(() => {
   } catch { return [{ key: "输入数据", value: String(raw) }]; }
 });
 
-function api(): CostLiteApi {
+function getApi(): CostLiteApi {
   if (!resolvedApi.value) throw new Error("尚未配置轻量计费 API");
   return resolvedApi.value;
 }
@@ -51,8 +51,8 @@ async function initialize(): Promise<void> {
   loading.scenes = true;
   try {
     const [page, bootstrap] = await Promise.all([
-      api().listScenes({ pageNum: 1, pageSize: 100 }),
-      api().bootstrap(),
+      getApi().listScenes({ pageNum: 1, pageSize: 100 }),
+      getApi().bootstrap(),
     ]);
     scenes.value = page.rows;
     formalEnabled.value = Boolean(bootstrap.formalEnabled);
@@ -88,12 +88,12 @@ async function search(): Promise<void> {
       pageNum: pageNum.value,
       pageSize,
     };
-    const page = await api().listResults(query);
+    const page = await getApi().listResults(query);
     rows.value = page.rows;
     total.value = page.total;
     stats.value = {};
-    if (api().getResultStats) {
-      try { stats.value = await api().getResultStats(query); } catch { stats.value = {}; }
+    if (getApi().getResultStats) {
+      try { stats.value = await getApi().getResultStats(query); } catch { stats.value = {}; }
     }
   } catch (error) {
     rows.value = [];
@@ -110,7 +110,7 @@ async function openDetail(row: CostLiteRecord): Promise<void> {
   loading.detail = true;
   detail.value = {};
   try {
-    detail.value = await api().getResult(row.resultId);
+    detail.value = await getApi().getResult(row.resultId);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : "费用明细加载失败");
   } finally {
