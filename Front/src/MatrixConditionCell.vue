@@ -21,11 +21,16 @@
       <el-select
         :model-value="wildcard ? [] : optionValues"
         multiple filterable collapse-tags collapse-tags-tooltip
-        :placeholder="wildcard ? '不限，勾选后任一匹配' : '请选择，或勾选不限'"
+        :remote="column.remoteOptions === true"
+        :remote-method="column.remoteOptions === true ? handleRemoteSearch : undefined"
+        :loading="column.optionsLoading === true"
+        :placeholder="wildcard ? '不限，勾选后任一匹配' : column.remoteOptions ? '输入关键字检索主数据' : '请选择，或勾选不限'"
         @update:model-value="setOptions"
       >
-        <el-option v-for="option in column.options || []" :key="option.value" :label="option.label" :value="option.value" :disabled="option.disabled === true" />
+        <el-option v-for="option in optionItems" :key="option.value" :label="option.label" :value="option.value" :disabled="option.disabled === true" />
       </el-select>
+      <el-button v-if="column.remoteOptions && !column.optionsComplete && !wildcard" link type="primary"
+        :loading="column.optionsLoading === true" @click="emit('load-more-options')">加载更多</el-button>
       <small v-if="!wildcard" class="matrix-cell-hint">{{ optionHint }}</small>
     </template>
     <template v-else>
@@ -95,9 +100,16 @@ interface Column {
   defaultOperator?: string;
   operators?: { value: string; label: string }[];
   options?: { value: string; label: string; disabled?: boolean }[];
+  remoteOptions?: boolean;
+  optionsComplete?: boolean;
+  optionsLoading?: boolean;
 }
 const props = defineProps<{ modelValue: unknown; column: Column }>();
-const emit = defineEmits<{ (event: "update:modelValue", value: unknown): void }>();
+const emit = defineEmits<{
+  (event: "update:modelValue", value: unknown): void;
+  (event: "search-options", keyword: string): void;
+  (event: "load-more-options"): void;
+}>();
 const normalized = computed(() => normalizeMatrixCell(props.modelValue));
 const wildcard = computed(() => normalized.value.operatorCode === MATRIX_WILDCARD_OPERATOR);
 const ordered = computed(() => ["number", "date", "datetime", "time"].includes(props.column.matrixType || ""));
@@ -106,6 +118,15 @@ const editableComparisons = computed<Comparison[]>(() => wildcard.value
   ? [{ operatorCode: "EQ", value: "" }]
   : matrixCellComparisons(props.modelValue));
 const optionValues = computed(() => String(normalized.value.value || "").split(",").map((value: string) => value.trim()).filter(Boolean));
+const optionItems = computed(() => {
+  const items = [...(props.column.options || [])];
+  if (!props.column.remoteOptions) return items;
+  const seen = new Set(items.map((item) => String(item.value)));
+  optionValues.value.forEach((value) => {
+    if (!seen.has(value)) items.push({ value, label: value });
+  });
+  return items;
+});
 const optionHint = computed(() => normalized.value.operatorCode === "CONTAINS_ALL"
   ? "完工内容需包含所选全部项目，按完整名称匹配"
   : normalized.value.operatorCode === "CONTAINS_ANY"
@@ -129,6 +150,9 @@ function setOptions(values: string[]): void {
   const operatorCode = ["CONTAINS_ANY", "CONTAINS_ALL"].includes(previous)
     ? previous : values.length === 1 && previous === "EQ" ? "EQ" : "IN";
   emit("update:modelValue", { operatorCode, value: values.join(",") });
+}
+function handleRemoteSearch(keyword: string): void {
+  emit("search-options", String(keyword || "").trim());
 }
 function partValue(comparison: Comparison, endpoint: number): string {
   return comparison.operatorCode === "BETWEEN" ? (comparison.value.split(",")[endpoint]?.trim() || "") : comparison.value;

@@ -44,6 +44,8 @@
             :column="column"
             v-hasPermi="['cost:lite:rule:write', 'cost:lite:manage']"
             @update:model-value="value => setCell(row, column.variableCode, value)"
+            @search-options="keyword => emit('option-search', column.variableCode, keyword)"
+            @load-more-options="emit('option-load-more', column.variableCode)"
           />
         </template>
       </el-table-column>
@@ -116,6 +118,8 @@ interface MatrixColumn {
   matrixType?: string;
   dataType?: string;
   options?: { label: string; value: string; disabled?: boolean }[];
+  remoteOptions?: boolean;
+  optionsLoading?: boolean;
   operators?: { value: string; label: string }[];
   maxLength?: number;
 }
@@ -146,6 +150,8 @@ const emit = defineEmits<{
   (event: "advanced", row: MatrixRow): void;
   (event: "advanced-rule", row: MatrixRow): void;
   (event: "remove", row: MatrixRow): void;
+  (event: "option-search", variableCode: string, keyword: string): void;
+  (event: "option-load-more", variableCode: string): void;
 }>();
 const showTechnical = ref(false);
 const orderedRows = computed(() => props.rows.slice().sort(compareMatrixExecutionOrder));
@@ -200,6 +206,7 @@ function setPrerequisites(row: MatrixRow, value: Record<string, any>): void {
   emit("change", row);
 }
 function matrixTypeLabel(column: MatrixColumn): string {
+  if (column.remoteOptions) return "主数据远程检索，保存业务编码";
   return ({ option: "可多选，任一匹配", boolean: "是 / 否", number: "数值条件", text: "文本等于", date: "日期条件", datetime: "日期时间条件", time: "每日时刻条件" } as Record<string, string>)[column.matrixType || ""] || "条件";
 }
 function priceValue(row: MatrixRow): number | undefined {

@@ -48,7 +48,7 @@ public class CostLiteVariableOptionController extends CostLiteControllerSupport 
         super(properties);
         this.variableService = variableService;
         this.dictDataMapper = dictDataMapper;
-        this.optionProviders = optionProviders == null ? List.of() : optionProviders;
+        this.optionProviders = CostLiteOptionProvider.orderByPriority(optionProviders);
     }
 
     @GetMapping

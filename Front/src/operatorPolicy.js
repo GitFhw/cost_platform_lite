@@ -85,6 +85,9 @@ const MATRIX_OPERATORS = Object.freeze({
   // editor keeps NOT_IN and null checks for cases that are not safe to express
   // as a row dimension.
   option: ["EQ", "IN", "CONTAINS_ANY", "CONTAINS_ALL"],
+  // Business master codes are selected from a paged remote provider, so the
+  // matrix keeps only exact code matching and does not depend on a full snapshot.
+  master: ["EQ", "IN"],
   boolean: ["EQ"],
   number: ["EQ", "GT", "GE", "LT", "LE", "BETWEEN"],
   date: ["EQ", "GT", "GE", "LT", "LE", "BETWEEN"],
@@ -98,7 +101,6 @@ const ADVANCED_OPERATORS = Object.freeze({
   text: ["EQ", "NE", "IN", "NOT_IN", "CONTAINS_ANY", "CONTAINS_ALL", "IS_NULL", "IS_NOT_NULL"],
   date: ["EQ", "NE", "GT", "GE", "LT", "LE", "BETWEEN", "IS_NULL", "IS_NOT_NULL"],
   master: ["EQ", "NE", "IN", "NOT_IN", "IS_NULL", "IS_NOT_NULL"],
-  json: ["IS_NULL", "IS_NOT_NULL", "EXPR"],
   formula: ["EQ", "NE", "GT", "GE", "LT", "LE", "BETWEEN", "EXPR", "IS_NULL", "IS_NOT_NULL"],
 });
 
@@ -127,6 +129,9 @@ export function variableKind(variable = {}) {
   const dataType = normalizedVariableDataType(variable);
   const optionSourceType = normalizedOptionSourceType(variable);
 
+  // 历史结构化要素不能作为矩阵条件，需先改成具体字段要素。
+  if (dataType === "JSON") return "unknown";
+
   const formulaDerived = FORMULA_TYPES.has(relationType)
     || FORMULA_TYPES.has(sourceType)
     || FORMULA_TYPES.has(variableType);
@@ -134,7 +139,7 @@ export function variableKind(variable = {}) {
   // fallback only when metadata provides no known concrete value type.
   if (formulaDerived && !DATE_DATA_TYPES.has(dataType)
     && !NUMERIC_DATA_TYPES.has(dataType) && !BOOLEAN_TYPES.has(dataType)
-    && !TEXT_TYPES.has(dataType) && dataType !== "JSON") return "formula";
+    && !TEXT_TYPES.has(dataType)) return "formula";
   if (optionSourceType === "BUSINESS_MASTER"
     || sourceType === "BUSINESS_MASTER"
     || sourceType === "MASTER") return "master";
@@ -147,7 +152,6 @@ export function variableKind(variable = {}) {
     || ["DICT", "DICTIONARY", "ENUM"].includes(variableType)) return "option";
   if (NUMERIC_DATA_TYPES.has(dataType)) return "number";
   if (BOOLEAN_TYPES.has(dataType)) return "boolean";
-  if (dataType === "JSON") return "json";
   if (TEXT_TYPES.has(dataType) || TEXT_TYPES.has(variableType)) return "text";
   return "unknown";
 }
@@ -180,7 +184,9 @@ export function matrixTypeForVariable(variable) {
     if (DATETIME_DATA_TYPES.has(type)) return "datetime";
     return "date";
   }
-  return ["option", "number", "boolean", "text"].includes(kind) ? kind : "";
+  return ["option", "master", "number", "boolean", "text"].includes(kind)
+    ? (kind === "master" ? "option" : kind)
+    : "";
 }
 
 export function isMatrixSupportedVariable(variable) {

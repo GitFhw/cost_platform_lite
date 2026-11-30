@@ -15,6 +15,7 @@ export interface CostLitePage<T extends CostLiteRecord = CostLiteRecord> {
   total: number;
   hasMore?: boolean;
   hasPageMetadata?: boolean;
+  hasOptionSnapshot?: boolean;
 }
 
 export interface CostLiteOptionPage extends CostLitePage<CostLiteDictionaryOption> {
@@ -80,6 +81,8 @@ export interface CostLiteApi {
   copyVariable?(data: CostLiteRecord): Promise<CostLiteRecord>;
   updateVariable(data: CostLiteRecord): Promise<unknown>;
   deleteVariables(variableIds: Array<number | string>): Promise<unknown>;
+  listOptionCatalogs?(params?: CostLiteRecord): Promise<CostLiteRecord[]>;
+  previewOptionCatalog?(catalogCode: string, params?: CostLiteRecord): Promise<CostLiteOptionPage>;
   listVariableOptions?(variableId: number | string, params?: CostLiteRecord): Promise<CostLiteOptionPage>;
   testRemoteVariable?(data: CostLiteRecord): Promise<CostLiteRecord>;
   previewRemoteVariable?(data: CostLiteRecord): Promise<CostLiteRecord>;
@@ -220,6 +223,8 @@ function pageOf(response: unknown): CostLitePage {
   const explicitHasMore = pageSource.hasMore
     ?? pageSource.hasNext
     ?? (isRecord(body) ? body.hasMore ?? body.hasNext : undefined);
+  const explicitOptionSnapshot = pageSource.hasOptionSnapshot
+    ?? (isRecord(body) ? body.hasOptionSnapshot : undefined);
   const hasPageMetadata = explicitTotal !== undefined || typeof explicitHasMore === "boolean";
   const hasMore = typeof explicitHasMore === "boolean"
     ? explicitHasMore
@@ -229,6 +234,7 @@ function pageOf(response: unknown): CostLitePage {
     total: Number.isFinite(total) ? total : normalizedRows.length,
     hasMore,
     hasPageMetadata,
+    hasOptionSnapshot: typeof explicitOptionSnapshot === "boolean" ? explicitOptionSnapshot : undefined,
   };
 }
 
@@ -303,6 +309,11 @@ export function createCostLiteApi(
     copyVariable: async (data) => recordOf(await request("POST", "/variable/copy", undefined, data)),
     updateVariable: (data) => send("PUT", "/variable", data),
     deleteVariables: (variableIds) => send("DELETE", `/variable/${variableIds.join(",")}`),
+    listOptionCatalogs: (params) => getArray("/variable/options/catalogs", params),
+    previewOptionCatalog: (catalogCode, params) => getPage(
+      `/variable/options/catalogs/${encodeURIComponent(catalogCode)}/options`,
+      params,
+    ) as Promise<CostLiteOptionPage>,
     listVariableOptions: (variableId, params) => getPage(
       "/variable/options",
       { ...params, variableId },

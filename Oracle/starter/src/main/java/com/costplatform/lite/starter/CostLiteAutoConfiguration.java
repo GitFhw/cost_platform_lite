@@ -41,6 +41,7 @@ import org.springframework.context.annotation.Import;
         "com.ruoyi.common.utils.spring",
         "com.ruoyi.lite.controller",
         "com.ruoyi.lite.dictionary",
+        "com.ruoyi.lite.option",
         "com.ruoyi.lite.plugin",
         "com.ruoyi.lite.service",
         "com.ruoyi.lite.web",

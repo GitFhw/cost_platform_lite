@@ -110,12 +110,14 @@ export function matrixVariableExclusionReason(variable, optionState = {}) {
   const optionSource = normalizedOptionSourceType(variable);
   const dataType = normalizedVariableDataType(variable);
   if (!code) return "缺少要素编码";
-  if (optionSource === "BUSINESS_MASTER" || ["BUSINESS_MASTER", "MASTER"].includes(sourceType)) return "主数据采用远程检索，需在兼容规则中维护";
   if (dataType === "JSON") return "JSON 为结构化业务值，需保留原条件语义";
   if (dataType.endsWith("_RANGE")) return "区间型业务值需保留原区间语义";
   if (["ZONEDDATETIME", "INSTANT"].includes(dataType)) return "含时区的日期时间需保留原时区语义";
   if (!isMatrixSupportedVariable(variable)) return "尚未声明可用于费率表的标量数据类型";
   const kind = variableKind(variable);
+  if (kind === "master" && !String(variable?.optionSourceCode || "").trim()) {
+    return "未配置业务主数据目录编码";
+  }
   if (kind === "option") {
     const info = matrixOptionInfo(variable, optionState);
     // A dictionary-backed column is safe only when the workbench or the
@@ -167,6 +169,7 @@ export function matrixColumnsFromVariables(variables = [], optionState = {}) {
         sortNo: Number(variable.sortNo || 0),
         matrixType,
         variableKind: variableKind(variable),
+        remoteOptions: variableKind(variable) === "master",
         operators: operatorOptionsForVariable(variable, "matrix"),
         defaultOperator: matrixType === "option" ? "IN" : "EQ",
         options,
@@ -336,9 +339,12 @@ function validComparison(cell, column) {
   }
   if (column.matrixType === "option" || column.matrixType === "boolean") {
     const values = splitCellValues(value);
+    const validOptions = column.remoteOptions
+      ? values.every((item) => item !== MATRIX_WILDCARD_VALUE && !item.includes(",") && !item.includes("，"))
+      : values.every((item) => activeOption(column, item));
     return values.length > 0
       && (cell.operatorCode !== "EQ" || values.length === 1)
-      && values.every((item) => activeOption(column, item));
+      && validOptions;
   }
   // A comma has list semantics in the engine, so it cannot be a scalar text value.
   return cell.operatorCode === "EQ" && !value.includes(",") && !value.includes("，")
@@ -613,7 +619,7 @@ export function validateMatrixRows(rows = [], columns = []) {
         } else if (!validComparison(cell, column)) {
           if (column.matrixType === "number") pushError("INVALID_NUMBER", "必须填写有效十进制数；区间起点不能大于终点。");
           else if (["date", "datetime", "time"].includes(column.matrixType)) pushError("INVALID_TEMPORAL", "必须填写有效日期/时间及完整区间；只有每日时刻允许跨午夜。");
-          else if (["option", "boolean"].includes(column.matrixType)) pushError("STALE_OPTION", "选项已失效，请重新选择或改为不限。");
+          else if (["option", "boolean"].includes(column.matrixType)) pushError("STALE_OPTION", column.remoteOptions ? "请重新检索并选择有效的主数据编码，或改为不限。" : "选项已失效，请重新选择或改为不限。");
           else if (column.maxLength && String(cell.value).length > column.maxLength) pushError("TEXT_TOO_LONG", "不能超过 " + column.maxLength + " 个字符。");
           else pushError("INVALID_TEXT", "必须填写单个文本值，不能包含分隔逗号。");
         }

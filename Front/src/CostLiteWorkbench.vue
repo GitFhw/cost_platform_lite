@@ -107,7 +107,7 @@ const { workspaceRef, layoutMode, layoutStyle, isResizing, separatorProps, reset
 const resolvedApi = computed(() => props.api || injectedApi);
 const rollbackSupported = computed(() => Boolean(resolvedApi.value?.rollbackVersion));
 
-function api(): CostLiteApi {
+function getApi(): CostLiteApi {
   if (!resolvedApi.value) {
     throw new Error("CostLiteWorkbench 未配置 CostLiteApi");
   }
@@ -134,6 +134,8 @@ const loading = reactive({
 const bootstrap = ref<CostLiteRecord>({});
 const connected = ref(false);
 const dictionaryOptions = ref<CostLiteDictionary>({});
+const variableOptionCatalogs = ref<CostLiteRecord[]>([]);
+const optionCatalogTesting = ref<Record<string, boolean>>({});
 const sceneKeyword = ref("");
 const scenes = ref<CostLiteRecord[]>([]);
 const selectedSceneId = ref<number | string>();
@@ -152,6 +154,8 @@ const variableOptionPageMap = ref<Record<string, {
   hasMore: boolean;
   hasPageMetadata: boolean;
   hasOptionSnapshot: boolean;
+  pageNum?: number;
+  keyword?: string;
 }>>({});
 const variableOptionLoading = ref<Record<string, boolean>>({});
 const variableOptionRequestIds = ref<Record<string, number>>({});
@@ -387,11 +391,10 @@ function variableDataTypeText(dataType: unknown): string {
  * 误导成自由文本。
  */
 function variableTypeText(variable: CostLiteRecord): string {
-  const optionSourceType = normalizedOptionSourceType(variable);
-  const type = ["PLATFORM_DICT", "BUSINESS_DICT"].includes(optionSourceType)
-    ? "DICT"
-    : variable?.variableType || variable?.dataType;
-  return dictLabel("cost_variable_type", type) || String(type || "-");
+  const type = elementValueType(variable);
+  return elementValueTypeOptions.find((item) => item.value === type)?.label
+    || dictLabel("cost_variable_type", variable?.variableType || variable?.dataType)
+    || String(variable?.variableType || variable?.dataType || "-");
 }
 
 function variableOptionSourceText(variable: CostLiteRecord): string {
@@ -399,7 +402,14 @@ function variableOptionSourceText(variable: CostLiteRecord): string {
   if (optionSourceType && optionSourceType !== "NONE") {
     return optionSourceText(optionSourceType, variable?.dictType);
   }
-  return variableSourceText(variable?.sourceType);
+  const sourceLabels: Record<string, string> = {
+    INPUT: "输入记录",
+    DICT: "计费平台字典",
+    REMOTE: "接入接口",
+    FORMULA: "公式派生（历史）",
+  };
+  const source = String(variable?.sourceType || "").toUpperCase();
+  return sourceLabels[source] || variableSourceText(source);
 }
 
 function sceneTypeText(sceneType: unknown): string {
@@ -564,14 +574,22 @@ async function confirmGovernedDelete(
 async function initialize(): Promise<void> {
   loading.bootstrap = true;
   try {
-    const [health, info, dictionaries] = await Promise.all([
-      api().health(),
-      api().bootstrap(),
-      api().listDictionaries([...DICTIONARY_TYPES]),
+    const catalogsRequest = getApi().listOptionCatalogs
+      ? getApi().listOptionCatalogs().catch((error) => {
+        ElMessage.warning(errorMessage(error, "业务选项目录加载失败"));
+        return [];
+      })
+      : Promise.resolve([]);
+    const [health, info, dictionaries, optionCatalogs] = await Promise.all([
+      getApi().health(),
+      getApi().bootstrap(),
+      getApi().listDictionaries([...DICTIONARY_TYPES]),
+      catalogsRequest,
     ]);
     connected.value = health.service === "UP" || health.database === "UP";
     bootstrap.value = info;
     dictionaryOptions.value = dictionaries;
+    variableOptionCatalogs.value = optionCatalogs;
     await loadScenes();
     if (bottomTab.value === "logs") await loadBillingLogs();
   } catch (error) {
@@ -594,7 +612,7 @@ async function loadScenes(
   const requestId = ++sceneRequestId;
   loading.scenes = true;
   try {
-    const sceneRows = await loadAllPages((params) => api().listScenes(params));
+    const sceneRows = await loadAllPages((params) => getApi().listScenes(params));
     if (requestId !== sceneRequestId) return;
     scenes.value = sceneRows;
     const codeTarget = preferredSceneCode
@@ -663,11 +681,11 @@ async function loadSceneContext(
   loading.context = true;
   try {
     const [feeRows, variableRows, groups, versionRows, formulas] = await Promise.all([
-      loadAllPages((params) => api().listFees(sceneId, params)),
-      loadAllPages((params) => api().listVariables(sceneId, params)),
-      api().listVariableGroups(sceneId),
-      loadAllPages((params) => api().listVersions(sceneId, params)),
-      api().listFormulaOptions(sceneId),
+      loadAllPages((params) => getApi().listFees(sceneId, params)),
+      loadAllPages((params) => getApi().listVariables(sceneId, params)),
+      getApi().listVariableGroups(sceneId),
+      loadAllPages((params) => getApi().listVersions(sceneId, params)),
+      getApi().listFormulaOptions(sceneId),
     ]);
     if (requestId !== contextRequestId || String(sceneId) !== String(selectedSceneId.value)) return;
     fees.value = feeRows;
@@ -681,7 +699,7 @@ async function loadSceneContext(
         .filter((item) => item && !dictionaryOptions.value[item]),
     ));
     if (dynamicDictTypes.length) {
-      const dynamicDictionaries = await api().listDictionaries(dynamicDictTypes);
+      const dynamicDictionaries = await getApi().listDictionaries(dynamicDictTypes);
       if (requestId !== contextRequestId || String(sceneId) !== String(selectedSceneId.value)) return;
       dictionaryOptions.value = { ...dictionaryOptions.value, ...dynamicDictionaries };
     }
@@ -727,13 +745,13 @@ async function loadRules(): Promise<boolean> {
   const requestId = ++rulesRequestId;
   loading.rules = true;
   try {
-    const feeVariableRequest = api().listFeeVariables?.(feeId)
+    const feeVariableRequest = getApi().listFeeVariables?.(feeId)
       || Promise.resolve<CostLiteRecord[]>([]);
     const [batch, governance, contracts] = await Promise.all([
-      api().getRulesBatch
-        ? api().getRulesBatch!(sceneId, feeId)
-        : loadAllPages((params) => api().listRules(sceneId, feeId, params)).then((rows) => ({ rules: rows, fingerprint: "" })),
-      api().getFeeGovernance(feeId),
+      getApi().getRulesBatch
+        ? getApi().getRulesBatch!(sceneId, feeId)
+        : loadAllPages((params) => getApi().listRules(sceneId, feeId, params)).then((rows) => ({ rules: rows, fingerprint: "" })),
+      getApi().getFeeGovernance(feeId),
       feeVariableRequest,
     ]);
     if (requestId !== rulesRequestId || String(feeId) !== String(selectedFeeId.value) || String(sceneId) !== String(selectedSceneId.value)) return false;
@@ -831,7 +849,7 @@ async function openSceneDialog(scene?: CostLiteRecord): Promise<void> {
   if (!scene?.sceneId) return;
   loading.detail = true;
   try {
-    const detail = await api().getScene(scene.sceneId);
+    const detail = await getApi().getScene(scene.sceneId);
     resetObject(sceneForm, { ...sceneForm, ...detail });
   } catch (error) {
     ElMessage.error(errorMessage(error, "场景详情加载失败"));
@@ -846,8 +864,8 @@ async function saveScene(): Promise<void> {
   try {
     const sceneId = sceneForm.sceneId;
     const sceneCode = String(sceneForm.sceneCode || "");
-    if (sceneId) await api().updateScene({ ...sceneForm });
-    else await api().createScene({ ...sceneForm });
+    if (sceneId) await getApi().updateScene({ ...sceneForm });
+    else await getApi().createScene({ ...sceneForm });
     ElMessage.success("场景已保存");
     sceneDialogVisible.value = false;
     await loadScenes(sceneId, sceneCode);
@@ -863,13 +881,13 @@ async function deleteScene(scene: CostLiteRecord): Promise<void> {
   if (!(await mayDiscardPricing())) return;
   const confirmed = await confirmGovernedDelete(
     `场景“${scene.sceneName || scene.sceneCode}”`,
-    api().getSceneGovernance
-      ? () => api().getSceneGovernance!(scene.sceneId)
+    getApi().getSceneGovernance
+      ? () => getApi().getSceneGovernance!(scene.sceneId)
       : undefined,
   );
   if (!confirmed) return;
   try {
-    await api().deleteScenes([scene.sceneId]);
+    await getApi().deleteScenes([scene.sceneId]);
     ElMessage.success("场景已删除");
     await loadScenes();
   } catch (error) {
@@ -953,7 +971,7 @@ async function openFeeDialog(fee?: CostLiteRecord): Promise<void> {
   if (!fee?.feeId) return;
   loading.detail = true;
   try {
-    const detail = await api().getFee(fee.feeId);
+    const detail = await getApi().getFee(fee.feeId);
     resetObject(feeForm, { ...feeForm, ...detail, sceneId: selectedSceneId.value });
   } catch (error) {
     ElMessage.error(errorMessage(error, "费目详情加载失败"));
@@ -968,8 +986,8 @@ async function saveFee(): Promise<void> {
   try {
     const feeId = feeForm.feeId;
     const feeCode = String(feeForm.feeCode || "");
-    if (feeId) await api().updateFee({ ...feeForm });
-    else await api().createFee({ ...feeForm });
+    if (feeId) await getApi().updateFee({ ...feeForm });
+    else await getApi().createFee({ ...feeForm });
     ElMessage.success("费目已保存");
     feeDialogVisible.value = false;
     await loadSceneContext(feeId, feeCode);
@@ -984,11 +1002,11 @@ async function deleteFee(fee: CostLiteRecord): Promise<void> {
   if (!(await mayDiscardPricing())) return;
   const confirmed = await confirmGovernedDelete(
     `费目“${fee.feeName || fee.feeCode}”`,
-    () => api().getFeeGovernance(fee.feeId),
+    () => getApi().getFeeGovernance(fee.feeId),
   );
   if (!confirmed) return;
   try {
-    await api().deleteFees([fee.feeId]);
+    await getApi().deleteFees([fee.feeId]);
     ElMessage.success("费目已删除");
     await loadSceneContext();
   } catch (error) {
@@ -1069,7 +1087,7 @@ function moveFeeVariable(index: number, offset: number): void {
 async function openFeeVariableDialog(fee: CostLiteRecord = selectedFee.value || {}): Promise<void> {
   if (!(await mayDiscardPricing())) return;
   if (!fee.feeId || !selectedSceneId.value) return;
-  if (!api().listFeeVariables || !api().replaceFeeVariables) {
+  if (!getApi().listFeeVariables || !getApi().replaceFeeVariables) {
     ElMessage.error("当前 CostLiteApi 未提供费目要素配置接口，请更新前端适配器");
     return;
   }
@@ -1078,7 +1096,7 @@ async function openFeeVariableDialog(fee: CostLiteRecord = selectedFee.value || 
   feeVariableAvailableSelection.value = [];
   feeVariableConfiguredSelection.value = [];
   try {
-    const contracts = await api().listFeeVariables!(fee.feeId);
+    const contracts = await getApi().listFeeVariables!(fee.feeId);
     feeVariableDraft.value = mergeFeeVariableContracts(Array.isArray(contracts) ? contracts : [])
       .map((item: CostLiteRecord, index: number) => ({
         ...item,
@@ -1094,7 +1112,7 @@ async function openFeeVariableDialog(fee: CostLiteRecord = selectedFee.value || 
 }
 
 async function saveFeeVariables(): Promise<void> {
-  if (!selectedFeeId.value || !api().replaceFeeVariables) return;
+  if (!selectedFeeId.value || !getApi().replaceFeeVariables) return;
   const usedCodes = new Set<string>();
   rules.value.forEach((rule) => {
     if (rule.quantityVariableCode) usedCodes.add(String(rule.quantityVariableCode));
@@ -1126,7 +1144,7 @@ async function saveFeeVariables(): Promise<void> {
         sortNo: Number(item.sortNo ?? (index + 1) * 10),
         remark: item.remark || "",
       }));
-    await api().replaceFeeVariables!(selectedFeeId.value, payload);
+    await getApi().replaceFeeVariables!(selectedFeeId.value, payload);
     ElMessage.success("费目要素配置已保存");
     feeVariableDialogVisible.value = false;
     await loadRules();
@@ -1145,8 +1163,8 @@ async function disableFee(fee: CostLiteRecord): Promise<void> {
   );
   if (!confirmed) return;
   try {
-    if (api().disableFees) await api().disableFees!([fee.feeId]);
-    else await api().updateFee({ ...fee, status: "1" });
+    if (getApi().disableFees) await getApi().disableFees!([fee.feeId]);
+    else await getApi().updateFee({ ...fee, status: "1" });
     ElMessage.success("费目已停用");
     await loadSceneContext(fee.feeId);
   } catch (error) {
@@ -1157,6 +1175,18 @@ async function disableFee(fee: CostLiteRecord): Promise<void> {
 const variableDialogVisible = ref(false);
 const variableFormRef = ref<FormInstance>();
 const variableForm = reactive<CostLiteRecord>({});
+const elementValueTypeOptions = [
+  { value: "TEXT", label: "文本" },
+  { value: "NUMBER", label: "数值" },
+  { value: "BOOLEAN", label: "布尔" },
+  { value: "DATE", label: "日期" },
+  { value: "DATETIME", label: "日期时间" },
+  { value: "TIME_OF_DAY", label: "每日时刻" },
+  { value: "DICTIONARY", label: "字典" },
+  { value: "BUSINESS_MASTER", label: "业务主数据" },
+];
+const businessMasterOptionCatalogs = computed(() => variableOptionCatalogs.value.filter((item) =>
+  String(item.optionSourceType || "").toUpperCase() === "BUSINESS_MASTER"));
 const formulaVariableOptions = computed(() => variables.value.filter((item) =>
   !variableForm.variableCode || String(item.variableCode) !== String(variableForm.variableCode)));
 const formulaVariableCodes = computed(() => formulaVariableOptions.value.map((item) => String(item.variableCode || "")).filter(Boolean));
@@ -1171,9 +1201,115 @@ const formulaVariableValidation = computed(() => validateCostExpression({
 const variableRules: FormRules = {
   variableCode: [{ required: true, message: "请输入要素编码", trigger: "blur" }],
   variableName: [{ required: true, message: "请输入要素名称", trigger: "blur" }],
-  variableType: [{ required: true, message: "请选择要素类型", trigger: "change" }],
-  sourceType: [{ required: true, message: "请选择来源类型", trigger: "change" }],
+  elementValueType: [{ required: true, message: "请选择要素类型", trigger: "change" }],
 };
+
+function elementValueType(variable: CostLiteRecord = {}): string {
+  const optionSource = normalizedOptionSourceType(variable);
+  if (optionSource === "BUSINESS_MASTER") return "BUSINESS_MASTER";
+  if (["PLATFORM_DICT", "BUSINESS_DICT"].includes(optionSource)) return "DICTIONARY";
+  const dataType = String(variable?.dataType || variable?.variableType || "").trim().toUpperCase();
+  if (NUMERIC_DATA_TYPES.has(dataType)) return "NUMBER";
+  if (["BOOLEAN", "BOOL"].includes(dataType)) return "BOOLEAN";
+  if (["DATETIME", "DATE_TIME", "TIMESTAMP", "LOCALDATETIME"].includes(dataType)) return "DATETIME";
+  if (["TIME", "TIME_OF_DAY", "LOCALTIME"].includes(dataType)) return "TIME_OF_DAY";
+  if (["DATE", "LOCALDATE", "YEAR_MONTH", "MONTH"].includes(dataType)) return "DATE";
+  if (dataType === "JSON") return "";
+  return "TEXT";
+}
+
+function handleElementValueTypeChange(value: string): void {
+  const type = String(value || "TEXT").toUpperCase();
+  variableForm.elementValueType = type;
+  if (type === "DICTIONARY") {
+    const current = String(variableForm.dictionarySource || variableForm.optionSourceType || "").toUpperCase();
+    const source = ["PLATFORM_DICT", "BUSINESS_DICT"].includes(current) ? current : "BUSINESS_DICT";
+    variableForm.dictionarySource = source;
+    variableForm.optionSourceType = source;
+    variableForm.variableType = "DICT";
+    variableForm.dataType = "STRING";
+    variableForm.sourceType = source === "PLATFORM_DICT" ? "DICT" : "INPUT";
+    if (source === "PLATFORM_DICT") {
+      variableForm.optionSourceCode = variableForm.optionSourceCode || variableForm.dictType || "";
+      variableForm.dictType = variableForm.dictType || variableForm.optionSourceCode || "";
+    } else {
+      variableForm.dictType = "";
+    }
+    return;
+  }
+  if (type === "BUSINESS_MASTER") {
+    variableForm.variableType = "DICT";
+    variableForm.dataType = "STRING";
+    variableForm.sourceType = "INPUT";
+    variableForm.optionSourceType = "BUSINESS_MASTER";
+    variableForm.optionSourceCode = variableForm.optionSourceCode || "";
+    variableForm.dictType = "";
+    return;
+  }
+
+  const valueTypes: Record<string, { variableType: string; dataType: string }> = {
+    TEXT: { variableType: "TEXT", dataType: "STRING" },
+    NUMBER: { variableType: "NUMBER", dataType: "NUMBER" },
+    BOOLEAN: { variableType: "BOOLEAN", dataType: "BOOLEAN" },
+    DATE: { variableType: "DATE", dataType: "DATE" },
+    DATETIME: { variableType: "DATE", dataType: "DATETIME" },
+    TIME_OF_DAY: { variableType: "DATE", dataType: "TIME_OF_DAY" },
+  };
+  const mapped = valueTypes[type] || valueTypes.TEXT;
+  variableForm.variableType = mapped.variableType;
+  variableForm.dataType = mapped.dataType;
+  variableForm.sourceType = "INPUT";
+  variableForm.optionSourceType = "NONE";
+  variableForm.optionSourceCode = "";
+  variableForm.dictType = "";
+}
+
+function handleDictionarySourceChange(value: string): void {
+  const source = String(value || "BUSINESS_DICT").toUpperCase();
+  variableForm.dictionarySource = source;
+  variableForm.optionSourceType = source;
+  variableForm.variableType = "DICT";
+  variableForm.dataType = "STRING";
+  variableForm.sourceType = source === "PLATFORM_DICT" ? "DICT" : "INPUT";
+  if (source === "PLATFORM_DICT") {
+    variableForm.dictType = variableForm.dictType || variableForm.optionSourceCode || "";
+    variableForm.optionSourceCode = variableForm.optionSourceCode || variableForm.dictType || "";
+  } else {
+    variableForm.dictType = "";
+  }
+}
+
+async function previewOptionCatalog(code: unknown, optionSourceType: string): Promise<void> {
+  const catalogCode = String(code || "").trim();
+  if (!catalogCode || !getApi().previewOptionCatalog) return;
+  optionCatalogTesting.value = { ...optionCatalogTesting.value, [catalogCode]: true };
+  try {
+    const page = await getApi().previewOptionCatalog!(catalogCode, { optionSourceType, pageNum: 1, pageSize: 10 });
+    const sample = page.rows?.[0]?.label;
+    ElMessage.success(`目录已连通，返回 ${page.rows?.length || 0} 条${sample ? `，示例：${sample}` : ""}`);
+  } catch (error) {
+    ElMessage.error(errorMessage(error, `目录 ${catalogCode} 连接失败`));
+  } finally {
+    optionCatalogTesting.value = { ...optionCatalogTesting.value, [catalogCode]: false };
+  }
+}
+
+const dictionaryCode = computed({
+  get: () => String(variableForm.dictionarySource === "PLATFORM_DICT"
+    ? variableForm.dictType || variableForm.optionSourceCode || ""
+    : variableForm.optionSourceCode || ""),
+  set: (value: string) => {
+    variableForm.optionSourceCode = value;
+    if (variableForm.dictionarySource === "PLATFORM_DICT") variableForm.dictType = value;
+  },
+});
+
+function variablePayload(): CostLiteRecord {
+  const payload = { ...variableForm };
+  delete payload.elementValueType;
+  delete payload.dictionarySource;
+  return payload;
+}
 
 async function openVariableDialog(variable?: CostLiteRecord): Promise<void> {
   if (!(await mayDiscardPricing())) return;
@@ -1187,8 +1323,11 @@ async function openVariableDialog(variable?: CostLiteRecord): Promise<void> {
     groupId: variable?.groupId,
     variableCode: variable?.variableCode || "",
     variableName: variable?.variableName || "",
+    elementValueType: elementValueType(variable || {}),
+    dictionarySource: ["PLATFORM_DICT", "BUSINESS_DICT"].includes(String(variable?.optionSourceType || "").toUpperCase())
+      ? String(variable?.optionSourceType).toUpperCase() : "BUSINESS_DICT",
     variableType: variable?.variableType
-      || (["PLATFORM_DICT", "BUSINESS_DICT"].includes(optionSourceType) ? "DICT" : "NUMBER"),
+      || (["PLATFORM_DICT", "BUSINESS_DICT"].includes(optionSourceType) ? "DICT" : "TEXT"),
     sourceType: variable?.sourceType || "INPUT",
     sourceSystem: variable?.sourceSystem || "",
     dictType: variable?.dictType || "",
@@ -1212,7 +1351,7 @@ async function openVariableDialog(variable?: CostLiteRecord): Promise<void> {
     syncMode: variable?.syncMode || "REALTIME",
     cachePolicy: variable?.cachePolicy || "MANUAL_REFRESH",
     fallbackPolicy: variable?.fallbackPolicy || "FAIL_FAST",
-    dataType: variable?.dataType || "NUMBER",
+    dataType: variable?.dataType || "STRING",
     defaultValue: variable?.defaultValue || "",
     precisionScale: Number(variable?.precisionScale ?? 2),
     formulaCode: variable?.formulaCode || "",
@@ -1225,8 +1364,11 @@ async function openVariableDialog(variable?: CostLiteRecord): Promise<void> {
   if (!variable?.variableId) return;
   loading.detail = true;
   try {
-    const detail = await api().getVariable(variable.variableId);
+    const detail = await getApi().getVariable(variable.variableId);
     resetObject(variableForm, { ...variableForm, ...detail, sceneId: selectedSceneId.value });
+    variableForm.elementValueType = elementValueType(detail);
+    variableForm.dictionarySource = ["PLATFORM_DICT", "BUSINESS_DICT"].includes(String(detail?.optionSourceType || "").toUpperCase())
+      ? String(detail.optionSourceType).toUpperCase() : "BUSINESS_DICT";
     if (["PLATFORM_DICT", "BUSINESS_DICT"].includes(String(variableForm.optionSourceType || "").toUpperCase())) {
       variableForm.variableType = "DICT";
     }
@@ -1262,6 +1404,19 @@ function handleOptionSourceTypeChange(optionSourceType: string): void {
 
 async function saveVariable(): Promise<void> {
   if (!(await variableFormRef.value?.validate().catch(() => false))) return;
+  if (variableForm.elementValueType === "DICTIONARY" && !String(dictionaryCode.value || "").trim()) {
+    ElMessage.warning("请选择字典来源并填写字典编码");
+    return;
+  }
+  if (variableForm.elementValueType === "BUSINESS_MASTER" && !String(variableForm.optionSourceCode || "").trim()) {
+    ElMessage.warning("请选择业务主数据目录");
+    return;
+  }
+  if (variableForm.elementValueType === "BUSINESS_MASTER"
+    && !businessMasterOptionCatalogs.value.some((item) => item.code === variableForm.optionSourceCode)) {
+    ElMessage.warning("所选主数据目录不可用，请联系开发人员");
+    return;
+  }
   if (["FORMULA"].includes(String(variableForm.sourceType || variableForm.variableType || "").toUpperCase())
     && !formulaVariableValidation.value.valid) {
     ElMessage.warning(formulaVariableValidation.value.issues[0]?.message || "请检查公式要素表达式");
@@ -1269,8 +1424,9 @@ async function saveVariable(): Promise<void> {
   }
   loading.saving = true;
   try {
-    if (variableForm.variableId) await api().updateVariable({ ...variableForm });
-    else await api().createVariable({ ...variableForm });
+    const payload = variablePayload();
+    if (variableForm.variableId) await getApi().updateVariable(payload);
+    else await getApi().createVariable(payload);
     ElMessage.success("要素已保存");
     variableDialogVisible.value = false;
     await loadSceneContext();
@@ -1285,13 +1441,13 @@ async function deleteVariable(variable: CostLiteRecord): Promise<void> {
   if (!(await mayDiscardPricing())) return;
   const confirmed = await confirmGovernedDelete(
     `要素“${variable.variableName || variable.variableCode}”`,
-    api().getVariableGovernance
-      ? () => api().getVariableGovernance!(variable.variableId)
+    getApi().getVariableGovernance
+      ? () => getApi().getVariableGovernance!(variable.variableId)
       : undefined,
   );
   if (!confirmed) return;
   try {
-    await api().deleteVariables([variable.variableId]);
+    await getApi().deleteVariables([variable.variableId]);
     ElMessage.success("要素已删除");
     await loadSceneContext();
   } catch (error) {
@@ -1325,11 +1481,11 @@ async function saveVariableGroup(): Promise<void> {
   if (!(await groupFormRef.value?.validate().catch(() => false))) return;
   loading.saving = true;
   try {
-    if (groupForm.groupId) await api().updateVariableGroup({ ...groupForm });
-    else await api().createVariableGroup({ ...groupForm });
+    if (groupForm.groupId) await getApi().updateVariableGroup({ ...groupForm });
+    else await getApi().createVariableGroup({ ...groupForm });
     ElMessage.success("要素分组已保存");
     groupEditorVisible.value = false;
-    variableGroups.value = await api().listVariableGroups(selectedSceneId.value!);
+    variableGroups.value = await getApi().listVariableGroups(selectedSceneId.value!);
   } catch (error) {
     ElMessage.error(errorMessage(error, "要素分组保存失败"));
   } finally {
@@ -1345,8 +1501,8 @@ async function deleteVariableGroup(group: CostLiteRecord): Promise<void> {
   );
   if (!confirmed) return;
   try {
-    await api().deleteVariableGroups([group.groupId]);
-    variableGroups.value = await api().listVariableGroups(selectedSceneId.value!);
+    await getApi().deleteVariableGroups([group.groupId]);
+    variableGroups.value = await getApi().listVariableGroups(selectedSceneId.value!);
     ElMessage.success("要素分组已删除");
   } catch (error) {
     ElMessage.error(errorMessage(error, "要素分组删除失败"));
@@ -1390,11 +1546,27 @@ const matrixOptionState = computed<Record<string, CostLiteRecord>>(() => {
         hasPageMetadata: Boolean(page?.hasPageMetadata),
         hasOptionSnapshot: Boolean(page?.hasOptionSnapshot),
       };
+      return;
+    }
+    if (source === "BUSINESS_MASTER") {
+      const options = variableOptionMap.value[code] || [];
+      const page = variableOptionPageMap.value[code];
+      state[code] = {
+        options,
+        total: page?.total ?? options.length,
+        hasMore: page ? Boolean(page.hasMore) || page.total > options.length : true,
+        hasPageMetadata: Boolean(page?.hasPageMetadata),
+        hasOptionSnapshot: false,
+      };
     }
   });
   return state;
 });
-const matrixColumns = computed(() => matrixColumnsFromVariables(feeVariableOptions.value, matrixOptionState.value));
+const matrixColumns = computed(() => matrixColumnsFromVariables(feeVariableOptions.value, matrixOptionState.value)
+  .map((column) => ({
+    ...column,
+    optionsLoading: Boolean(variableOptionLoading.value[column.variableCode]),
+  })));
 const matrixAdvancedRules = computed(() => matrixSourceRules.value.filter(
   (rule) => String(rule.ruleType || "").toUpperCase() !== "FORMULA"
     && !isMatrixCompatibleRule(rule, matrixColumns.value),
@@ -1482,7 +1654,7 @@ async function openRuleDialog(rule?: CostLiteRecord): Promise<void> {
   if (!(await mayDiscardPricing())) return;
   loading.detail = true;
   try {
-    const detail = rule?.ruleId ? await api().getRule(rule.ruleId) : {};
+    const detail = rule?.ruleId ? await getApi().getRule(rule.ruleId) : {};
     const source = Object.keys(detail).length ? detail : rule || {};
     resetObject(ruleForm, {
       ruleId: source.ruleId,
@@ -1598,7 +1770,7 @@ function variableName(code: unknown): string {
   return variables.value.find((item) => item.variableCode === code)?.variableName || String(code || "");
 }
 
-async function loadVariableOptions(meta: CostLiteRecord | undefined, keyword = "", force = false): Promise<void> {
+async function loadVariableOptions(meta: CostLiteRecord | undefined, keyword = "", force = false, pageNum = 1): Promise<void> {
   if (!meta?.variableId) return;
   const variableCode = String(meta.variableCode || "");
   const optionSourceType = normalizedOptionSourceType(meta);
@@ -1606,12 +1778,12 @@ async function loadVariableOptions(meta: CostLiteRecord | undefined, keyword = "
   if (optionSourceType === "PLATFORM_DICT") {
     const dictType = String(meta.dictType || "").trim();
     if (dictType && !dictionaryOptions.value[dictType]) {
-      const dynamicDictionaries = await api().listDictionaries([dictType]);
+      const dynamicDictionaries = await getApi().listDictionaries([dictType]);
       dictionaryOptions.value = { ...dictionaryOptions.value, ...dynamicDictionaries };
     }
     return;
   }
-  if (!api().listVariableOptions) return;
+  if (!getApi().listVariableOptions) return;
   if (!force && !keyword && variableOptionMap.value[variableCode]) return;
   const requestId = (variableOptionRequestIds.value[variableCode] || 0) + 1;
   variableOptionRequestIds.value = {
@@ -1631,30 +1803,35 @@ async function loadVariableOptions(meta: CostLiteRecord | undefined, keyword = "
   }
   variableOptionLoading.value = { ...variableOptionLoading.value, [variableCode]: true };
   try {
-    const page = await api().listVariableOptions!(meta.variableId, {
+    const page = await getApi().listVariableOptions!(meta.variableId, {
       keyword,
-      pageNum: 1,
-      // 101 is intentional: 100 is the matrix safety cap, and the extra
-      // record lets the UI prove that the source is already high-cardinality.
-      pageSize: 101,
+      pageNum,
+      // Business dictionaries load one bounded snapshot for matrix columns.
+      // High-cardinality masters only fetch a small search page.
+      pageSize: optionSourceType === "BUSINESS_MASTER" ? 20 : 101,
     });
     if (variableOptionRequestIds.value[variableCode] !== requestId) return;
     const rows = Array.isArray(page?.rows) ? page.rows : [];
     const total = Number(page?.total ?? rows.length);
+    const previous = pageNum > 1 ? (variableOptionMap.value[variableCode] || []) : [];
+    const seen = new Set(previous.map((item) => String(item.value)));
+    const combined = [...previous, ...rows.filter((item) => !seen.has(String(item.value)))];
     variableOptionMap.value = {
       ...variableOptionMap.value,
-      [variableCode]: rows,
+      [variableCode]: combined,
     };
-    if (!keyword) {
+    if (!keyword || optionSourceType === "BUSINESS_MASTER") {
       variableOptionPageMap.value = {
         ...variableOptionPageMap.value,
         [variableCode]: {
           total: Number.isFinite(total) ? total : rows.length,
           hasMore: Boolean(page?.hasMore)
             || page?.hasPageMetadata !== true
-            || (Number.isFinite(total) && total > rows.length),
+            || (Number.isFinite(total) && total > combined.length),
           hasPageMetadata: page?.hasPageMetadata === true,
-          hasOptionSnapshot: page?.hasPageMetadata === true && rows.length > 0,
+          hasOptionSnapshot: page?.hasOptionSnapshot === true,
+          pageNum,
+          keyword,
         },
       };
     }
@@ -1680,7 +1857,7 @@ async function handleConditionVariableChange(condition: CostLiteRecord, variable
   const dictType = String(meta?.dictType || "").trim();
   if (dictType && !dictionaryOptions.value[dictType]) {
     try {
-      const dynamicDictionaries = await api().listDictionaries([dictType]);
+      const dynamicDictionaries = await getApi().listDictionaries([dictType]);
       dictionaryOptions.value = { ...dictionaryOptions.value, ...dynamicDictionaries };
     } catch (error) {
       ElMessage.warning(errorMessage(error, `字典 ${dictType} 加载失败，当前按编码输入`));
@@ -1691,6 +1868,19 @@ async function handleConditionVariableChange(condition: CostLiteRecord, variable
 
 async function handleConditionOptionSearch(meta: CostLiteRecord | undefined, keyword: string): Promise<void> {
   await loadVariableOptions(meta, keyword, true);
+}
+
+async function handleMatrixOptionSearch(variableCode: string, keyword: string): Promise<void> {
+  const meta = feeVariableOptions.value.find((item) => String(item.variableCode || "") === String(variableCode || ""));
+  await loadVariableOptions(meta, keyword, true);
+}
+
+async function handleMatrixOptionLoadMore(variableCode: string): Promise<void> {
+  if (variableOptionLoading.value[variableCode]) return;
+  const meta = feeVariableOptions.value.find((item) => String(item.variableCode || "") === String(variableCode || ""));
+  const page = variableOptionPageMap.value[variableCode];
+  if (page && !page.hasMore) return;
+  await loadVariableOptions(meta, page?.keyword || "", true, (page?.pageNum || 0) + 1);
 }
 
 function handleConditionOperatorChange(condition: CostLiteRecord, operatorCode: string): void {
@@ -1744,10 +1934,10 @@ function buildRemoteVariableRequest(source: CostLiteRecord): CostLiteRecord {
 }
 
 async function testRemoteVariable(): Promise<void> {
-  if (!api().testRemoteVariable) return;
+  if (!getApi().testRemoteVariable) return;
   loading.detail = true;
   try {
-    const result = await api().testRemoteVariable(buildRemoteVariableRequest(variableForm));
+    const result = await getApi().testRemoteVariable(buildRemoteVariableRequest(variableForm));
     openJsonDetail("远程要素接口测试", result);
     if (result.success) ElMessage.success(result.message || "第三方接口调用成功");
     else ElMessage.warning(result.message || "第三方接口调用失败");
@@ -1759,10 +1949,10 @@ async function testRemoteVariable(): Promise<void> {
 }
 
 async function previewRemoteVariable(): Promise<void> {
-  if (!api().previewRemoteVariable) return;
+  if (!getApi().previewRemoteVariable) return;
   loading.detail = true;
   try {
-    const result = await api().previewRemoteVariable(buildRemoteVariableRequest(variableForm));
+    const result = await getApi().previewRemoteVariable(buildRemoteVariableRequest(variableForm));
     openJsonDetail("远程要素数据预览", result);
     if (result.success) ElMessage.success(result.message || "第三方数据预览成功");
     else ElMessage.warning(result.message || "第三方数据预览失败");
@@ -1774,10 +1964,10 @@ async function previewRemoteVariable(): Promise<void> {
 }
 
 async function refreshRemoteVariables(): Promise<void> {
-  if (!api().refreshRemoteVariables || !selectedSceneId.value) return;
+  if (!getApi().refreshRemoteVariables || !selectedSceneId.value) return;
   loading.detail = true;
   try {
-    const result = await api().refreshRemoteVariables(selectedSceneId.value);
+    const result = await getApi().refreshRemoteVariables(selectedSceneId.value);
     openJsonDetail("远程要素刷新检查", result);
     ElMessage[result.cacheRefreshSupported === false ? "warning" : "success"](
       result.message || "远程要素刷新检查完成",
@@ -1998,7 +2188,7 @@ async function loadMatrixRuleSources(sourceRules = rules.value): Promise<CostLit
     if (ruleFingerprint.value) return rule;
     if (!rule.ruleId) return rule;
     try {
-      const detail = await api().getRule(rule.ruleId);
+      const detail = await getApi().getRule(rule.ruleId);
       return Object.keys(detail || {}).length
         ? detail
         : { ...rule, matrixDetailUnavailable: true };
@@ -2022,12 +2212,11 @@ async function openRateMatrix(): Promise<void> {
   const sourceRules = rules.value;
   loading.matrix = true;
   try {
-    // Load the complete first page for every business dictionary before the
-    // columns are calculated. Incomplete or high-cardinality dimensions stay
-    // out of the lightweight matrix and remain visible as migration items.
+    // Load dictionary options for matrix validation. Business master data uses
+    // remote search in the matrix and does not need a complete local snapshot.
     await Promise.all(feeVariableOptions.value.map(async (variable) => {
       const source = normalizedOptionSourceType(variable);
-      if (source === "PLATFORM_DICT" || source === "BUSINESS_DICT") {
+      if (source === "PLATFORM_DICT" || source === "BUSINESS_DICT" || source === "BUSINESS_MASTER") {
         await loadVariableOptions(variable, "", true);
       }
     }));
@@ -2172,7 +2361,7 @@ async function saveRateMatrix(): Promise<void> {
     ElMessage.error("一个费目只能选一种计价方式。要使用动态矩阵，请先删除当前金额公式，或先移除全部矩阵费率。");
     return;
   }
-  if (!api().saveRulesBatch || !ruleFingerprint.value) {
+  if (!getApi().saveRulesBatch || !ruleFingerprint.value) {
     ElMessage.error("当前服务未提供完整的矩阵批量保存能力，请更新轻量平台服务和前端适配器后重试。");
     return;
   }
@@ -2196,7 +2385,7 @@ async function saveRateMatrix(): Promise<void> {
   try {
     const backendWarnings: CostLiteRecord[] = [];
     for (const payload of payloads) {
-      const warnings = await api().previewRuleConflict(payload);
+      const warnings = await getApi().previewRuleConflict(payload);
       if (Array.isArray(warnings)) backendWarnings.push(...warnings);
     }
     if (matrixValidation.warnings.length || backendWarnings.length) {
@@ -2211,7 +2400,7 @@ async function saveRateMatrix(): Promise<void> {
       );
       if (!confirmed) return;
     }
-    await api().saveRulesBatch!({
+    await getApi().saveRulesBatch!({
       sceneId: selectedSceneId.value,
       feeId: selectedFeeId.value,
       rules: payloads,
@@ -2239,7 +2428,7 @@ async function deleteMatrixRow(row: CostLiteRecord): Promise<void> {
   const source = row.sourceRule || row;
   const confirmed = await confirmGovernedDelete(
     `规则“${source.ruleName || source.ruleCode}”`,
-    api().getRuleGovernance ? () => api().getRuleGovernance!(source.ruleId) : undefined,
+    getApi().getRuleGovernance ? () => getApi().getRuleGovernance!(source.ruleId) : undefined,
   );
   if (!confirmed) return;
   matrixDeletedRuleIds.value.push(source.ruleId);
@@ -2267,7 +2456,7 @@ async function resetPricingDraft(): Promise<void> {
 
 async function refreshFormulaAssets(): Promise<void> {
   if (!selectedSceneId.value) return;
-  try { formulaOptions.value = await api().listFormulaOptions(selectedSceneId.value); }
+  try { formulaOptions.value = await getApi().listFormulaOptions(selectedSceneId.value); }
   catch (error) { ElMessage.error(errorMessage(error, "公式列表刷新失败")); }
 }
 
@@ -2285,7 +2474,7 @@ async function saveRule(): Promise<void> {
   if (!validateRuleEditor(payload)) return;
   loading.saving = true;
   try {
-    const warnings = await api().previewRuleConflict(payload);
+    const warnings = await getApi().previewRuleConflict(payload);
     if (warnings.length) {
       const confirmed = await confirmAction(
         warnings.slice(0, 3).map((item) => item.message || item.summary || JSON.stringify(item)).join("\n"),
@@ -2294,8 +2483,8 @@ async function saveRule(): Promise<void> {
       );
       if (!confirmed) return;
     }
-    if (payload.ruleId) await api().updateRule(payload);
-    else await api().createRule(payload);
+    if (payload.ruleId) await getApi().updateRule(payload);
+    else await getApi().createRule(payload);
     ElMessage.success("费率规则已保存");
     ruleDialogVisible.value = false;
     await loadRules();
@@ -2318,7 +2507,7 @@ async function previewRule(): Promise<void> {
   }
   loading.detail = true;
   try {
-    const result = await api().previewRule({ rule, inputValues });
+    const result = await getApi().previewRule({ rule, inputValues });
     openJsonDetail("规则预览", result);
   } catch (error) {
     ElMessage.error(errorMessage(error, "规则预览失败"));
@@ -2331,13 +2520,13 @@ async function deleteRule(rule: CostLiteRecord): Promise<void> {
   if (!(await mayDiscardPricing())) return;
   const confirmed = await confirmGovernedDelete(
     `规则“${rule.ruleName || rule.ruleCode}”`,
-    api().getRuleGovernance
-      ? () => api().getRuleGovernance!(rule.ruleId)
+    getApi().getRuleGovernance
+      ? () => getApi().getRuleGovernance!(rule.ruleId)
       : undefined,
   );
   if (!confirmed) return;
   try {
-    await api().deleteRules([rule.ruleId]);
+    await getApi().deleteRules([rule.ruleId]);
     ElMessage.success("规则已删除");
     await loadRules();
   } catch (error) {
@@ -2474,10 +2663,10 @@ async function openFormulaDialog(formula?: CostLiteRecord): Promise<void> {
   formulaTestResult.value = {};
   formulaEditorSections.value = [];
   formulaDialogVisible.value = true;
-  if (!formula?.formulaId || !api().getFormula) return;
+  if (!formula?.formulaId || !getApi().getFormula) return;
   loading.detail = true;
   try {
-    const detail = await api().getFormula!(formula.formulaId);
+    const detail = await getApi().getFormula!(formula.formulaId);
     resetObject(formulaForm, { ...formulaForm, ...detail, sceneId: selectedSceneId.value });
     formulaTestInputJson.value = formatJsonValue(detail.testCaseJson, formulaSampleInput());
   } catch (error) {
@@ -2520,8 +2709,8 @@ async function saveFormula(): Promise<void> {
   }
   loading.saving = true;
   try {
-    if (payload.formulaId) await api().updateFormula!(payload);
-    else await api().createFormula!(payload);
+    if (payload.formulaId) await getApi().updateFormula!(payload);
+    else await getApi().createFormula!(payload);
     ElMessage.success("公式已保存，并已生成新的公式版本");
     formulaDialogVisible.value = false;
     await loadSceneContext(selectedFeeId.value);
@@ -2533,7 +2722,7 @@ async function saveFormula(): Promise<void> {
 }
 
 async function testFormula(): Promise<void> {
-  if (!ensureFormulaManagement() || !api().testFormula) return;
+  if (!ensureFormulaManagement() || !getApi().testFormula) return;
   const formulaExpr = String(formulaForm.formulaExpr || "").trim();
   if (!formulaExpr) {
     ElMessage.warning("请先填写标准执行表达式");
@@ -2552,7 +2741,7 @@ async function testFormula(): Promise<void> {
   loading.formulaTesting = true;
   try {
     // 使用当前编辑内容试算，避免编辑已有公式时误测数据库中的旧版本。
-    formulaTestResult.value = await api().testFormula!({
+    formulaTestResult.value = await getApi().testFormula!({
       sceneId: selectedSceneId.value,
       formulaExpr,
       inputJson: formulaTestInputJson.value,
@@ -2569,14 +2758,14 @@ async function testFormula(): Promise<void> {
 
 async function deleteFormula(formula: CostLiteRecord): Promise<void> {
   if (!(await mayDiscardPricing())) return;
-  if (!ensureFormulaManagement() || !api().getFormulaGovernance || !api().deleteFormulas) return;
+  if (!ensureFormulaManagement() || !getApi().getFormulaGovernance || !getApi().deleteFormulas) return;
   const confirmed = await confirmGovernedDelete(
     `公式“${formula.formulaName || formula.formulaCode}”`,
-    () => api().getFormulaGovernance!(formula.formulaId),
+    () => getApi().getFormulaGovernance!(formula.formulaId),
   );
   if (!confirmed) return;
   try {
-    await api().deleteFormulas!([formula.formulaId]);
+    await getApi().deleteFormulas!([formula.formulaId]);
     ElMessage.success("公式已删除");
     await loadSceneContext(selectedFeeId.value);
   } catch (error) {
@@ -2585,12 +2774,12 @@ async function deleteFormula(formula: CostLiteRecord): Promise<void> {
 }
 
 async function openFormulaVersions(formula: CostLiteRecord): Promise<void> {
-  if (!ensureFormulaManagement() || !api().listFormulaVersions) return;
+  if (!ensureFormulaManagement() || !getApi().listFormulaVersions) return;
   formulaVersionFormula.value = formula;
   formulaVersionDialogVisible.value = true;
   loading.formulaVersions = true;
   try {
-    formulaVersions.value = await api().listFormulaVersions!(formula.formulaId);
+    formulaVersions.value = await getApi().listFormulaVersions!(formula.formulaId);
   } catch (error) {
     ElMessage.error(errorMessage(error, "公式版本加载失败"));
   } finally {
@@ -2599,12 +2788,12 @@ async function openFormulaVersions(formula: CostLiteRecord): Promise<void> {
 }
 
 async function showFormulaVersion(version: CostLiteRecord): Promise<void> {
-  if (!api().getFormulaVersion) return;
+  if (!getApi().getFormulaVersion) return;
   loading.detail = true;
   try {
     openJsonDetail(
       `公式版本 V${version.versionNo || version.versionId}`,
-      await api().getFormulaVersion!(version.versionId),
+      await getApi().getFormulaVersion!(version.versionId),
     );
   } catch (error) {
     ElMessage.error(errorMessage(error, "公式版本详情加载失败"));
@@ -2614,12 +2803,12 @@ async function showFormulaVersion(version: CostLiteRecord): Promise<void> {
 }
 
 async function compareFormulaVersion(version: CostLiteRecord): Promise<void> {
-  if (!api().getFormulaVersion || !api().getFormula) return;
+  if (!getApi().getFormulaVersion || !getApi().getFormula) return;
   loading.detail = true;
   try {
     const [history, current] = await Promise.all([
-      api().getFormulaVersion!(version.versionId),
-      api().getFormula!(formulaVersionFormula.value.formulaId),
+      getApi().getFormulaVersion!(version.versionId),
+      getApi().getFormula!(formulaVersionFormula.value.formulaId),
     ]);
     openComparison("公式历史比对", [{
       title: "公式快照",
@@ -2634,7 +2823,7 @@ async function compareFormulaVersion(version: CostLiteRecord): Promise<void> {
 }
 
 async function rollbackFormulaVersion(version: CostLiteRecord): Promise<void> {
-  if (!api().rollbackFormulaVersion) return;
+  if (!getApi().rollbackFormulaVersion) return;
   const confirmed = await confirmAction(
     `确认将公式 ${formulaVersionFormula.value.formulaCode || ""} 回退为 V${version.versionNo || version.versionId}？回退会生成新的当前版本。`,
     "公式版本回退",
@@ -2642,7 +2831,7 @@ async function rollbackFormulaVersion(version: CostLiteRecord): Promise<void> {
   );
   if (!confirmed) return;
   try {
-    await api().rollbackFormulaVersion!(version.versionId);
+    await getApi().rollbackFormulaVersion!(version.versionId);
     ElMessage.success("公式已回退，并已生成新的当前版本");
     formulaVersionDialogVisible.value = false;
     await loadSceneContext(selectedFeeId.value);
@@ -2665,7 +2854,7 @@ async function runPublishPrecheck(): Promise<void> {
   if (pricingDirty.value) { ElMessage.warning("请先保存当前费目的计价修改，再进行发布检查"); return; }
   loading.precheck = true;
   try {
-    const result = await api().precheckVersion(selectedSceneId.value);
+    const result = await getApi().precheckVersion(selectedSceneId.value);
     precheckResult.value = result;
     openJsonDetail("发布检查", result);
     if (result.publishable === false) {
@@ -2693,14 +2882,14 @@ async function publishVersion(): Promise<void> {
   if (!(await publishFormRef.value?.validate().catch(() => false)) || !selectedSceneId.value) return;
   loading.publishing = true;
   try {
-    const precheck = await api().precheckVersion(selectedSceneId.value);
+    const precheck = await getApi().precheckVersion(selectedSceneId.value);
     precheckResult.value = precheck;
     if (precheck.publishable === false) {
       openJsonDetail("发布检查", precheck);
       ElMessage.warning("发布检查存在阻断项，当前版本未发布");
       return;
     }
-    await api().createVersion({
+    await getApi().createVersion({
       sceneId: selectedSceneId.value,
       publishDesc: publishForm.publishDesc,
       activateNow: publishForm.activateNow,
@@ -2724,7 +2913,7 @@ async function activateVersion(version: CostLiteRecord): Promise<void> {
   );
   if (!confirmed) return;
   try {
-    await api().activateVersion(version.versionId);
+    await getApi().activateVersion(version.versionId);
     ElMessage.success("版本已生效");
     await loadScenes(selectedSceneId.value);
     await loadSceneContext();
@@ -2734,7 +2923,7 @@ async function activateVersion(version: CostLiteRecord): Promise<void> {
 }
 
 async function rollbackVersion(version: CostLiteRecord): Promise<void> {
-  if (!api().rollbackVersion) return;
+  if (!getApi().rollbackVersion) return;
   const confirmed = await confirmAction(
     `确认回退版本 ${version.versionNo || version.versionId}？回退后该版本不再作为可生效版本。`,
     "版本回退",
@@ -2742,7 +2931,7 @@ async function rollbackVersion(version: CostLiteRecord): Promise<void> {
   );
   if (!confirmed) return;
   try {
-    await api().rollbackVersion!(version.versionId);
+    await getApi().rollbackVersion!(version.versionId);
     ElMessage.success("版本已回退");
     await loadScenes(selectedSceneId.value);
     await loadSceneContext();
@@ -2752,7 +2941,7 @@ async function rollbackVersion(version: CostLiteRecord): Promise<void> {
 }
 
 async function showPublishVersion(version: CostLiteRecord): Promise<void> {
-  if (!api().getVersion) {
+  if (!getApi().getVersion) {
     openJsonDetail(`发布版本 V${version.versionNo || version.versionId}`, version);
     return;
   }
@@ -2760,7 +2949,7 @@ async function showPublishVersion(version: CostLiteRecord): Promise<void> {
   try {
     openJsonDetail(
       `发布版本 V${version.versionNo || version.versionId}`,
-      await api().getVersion!(version.versionId),
+      await getApi().getVersion!(version.versionId),
     );
   } catch (error) {
     ElMessage.error(errorMessage(error, "发布版本详情加载失败"));
@@ -2770,7 +2959,7 @@ async function showPublishVersion(version: CostLiteRecord): Promise<void> {
 }
 
 async function showPublishDiff(version: CostLiteRecord): Promise<void> {
-  if (!api().getPublishDiff) return;
+  if (!getApi().getPublishDiff) return;
   const previousVersionId = version.previousVersionId
     || versions.value
       .filter((item) => Number(item.versionId) < Number(version.versionId))
@@ -2781,7 +2970,7 @@ async function showPublishDiff(version: CostLiteRecord): Promise<void> {
   }
   loading.detail = true;
   try {
-    const diff = await api().getPublishDiff!({
+    const diff = await getApi().getPublishDiff!({
       fromVersionId: previousVersionId,
       toVersionId: version.versionId,
     });
@@ -2968,7 +3157,7 @@ async function fillInputTemplate(): Promise<void> {
   if (!selectedSceneId.value) return;
   loading.template = true;
   try {
-    const template = await api().getInputTemplate(
+    const template = await getApi().getInputTemplate(
       selectedSceneId.value,
       trialFeeIds.value.length ? trialFeeIds.value : undefined,
     );
@@ -3032,8 +3221,8 @@ async function runSimulation(): Promise<void> {
       includeExplain: simulationForm.includeExplain,
     };
     simulationResult.value = simulationMode.value === "batch"
-      ? await api().executeSimulationBatch(request)
-      : await api().executeSimulation(request);
+      ? await getApi().executeSimulationBatch(request)
+      : await getApi().executeSimulation(request);
     completedSimulationIncludeExplain.value = request.includeExplain;
     selectedBatchSimulationIndex.value = 0;
     simulationResultTab.value = "result";
@@ -3074,7 +3263,7 @@ async function compareBillingLogs(): Promise<void> {
   const ids = selectedLogRows.value.map((row) => row.simulationId);
   loading.detail = true;
   try {
-    const [left, right] = await Promise.all(ids.map((id) => api().getBillingLog(id)));
+    const [left, right] = await Promise.all(ids.map((id) => getApi().getBillingLog(id)));
     openComparison("试算日志比对", [
       { title: "输入", left: left.input, right: right.input },
       { title: "要素", left: left.variables, right: right.variables },
@@ -3142,7 +3331,7 @@ function simulationFeeResults(item: CostLiteRecord): CostLiteRecord[] {
 async function loadBillingLogs(): Promise<void> {
   loading.logs = true;
   try {
-    const page = await api().listBillingLogs({
+    const page = await getApi().listBillingLogs({
       ...logQuery,
       sceneId: selectedSceneId.value,
     });
@@ -3163,7 +3352,7 @@ watch(bottomTab, (tab) => {
 async function showBillingLog(row: CostLiteRecord): Promise<void> {
   loading.detail = true;
   try {
-    simulationLogDetail.value = await api().getBillingLog(row.simulationId);
+    simulationLogDetail.value = await getApi().getBillingLog(row.simulationId);
     simulationLogDialogVisible.value = true;
   } catch (error) {
     ElMessage.error(errorMessage(error, "试算日志详情加载失败"));
@@ -3234,7 +3423,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
           <small>{{ versionStatusText(version) }}</small>
           <span class="version-item-actions" @click.stop>
             <el-button
-              v-if="api().getVersion"
+              v-if="getApi().getVersion"
               link
               type="info"
               size="small"
@@ -3244,7 +3433,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
               @click="showPublishVersion(version)"
             />
             <el-button
-              v-if="api().getPublishDiff && (version.previousVersionId || versions.length > 1)"
+              v-if="getApi().getPublishDiff && (version.previousVersionId || versions.length > 1)"
               link
               type="info"
               size="small"
@@ -3356,7 +3545,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
               @click="groupDialogVisible = true"
             />
             <el-button
-              v-if="centerTab === 'variables' && api().refreshRemoteVariables"
+              v-if="centerTab === 'variables' && getApi().refreshRemoteVariables"
               :icon="Refresh"
               circle
               title="检查远程要素"
@@ -3365,6 +3554,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
               @click="refreshRemoteVariables"
             />
             <el-button
+              :key="centerTab"
               type="primary"
               :icon="Plus"
               :title="centerTab === 'fees' ? '新增费目' : centerTab === 'variables' ? '新增要素' : '新增公式'"
@@ -3570,7 +3760,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
               <FeePricingFormula
                 ref="feeFormulaEditor"
                 :key="String(selectedFeeId)"
-                :api="api()"
+                :api="getApi()"
                 :scene-id="selectedSceneId!"
                 :fee="selectedFee"
                 :available-variable-codes="allVariableCodes"
@@ -3582,8 +3772,8 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
                 :option-map="variableOptionMap"
                 :option-loading="variableOptionLoading"
                 :fingerprint="ruleFingerprint"
-                :blocked="matrixDirty || loading.rules || (Boolean(api().getRulesBatch) && !ruleFingerprint) || matrixPricingRules.length > 0"
-                :blocked-reason="loading.rules ? '正在加载当前费目计价配置，请稍候。' : (Boolean(api().getRulesBatch) && !ruleFingerprint) ? '计价配置尚未成功加载，请刷新当前费目后继续维护。' : matrixPricingRules.length > 0 ? '动态矩阵中仍有费率规则，请先删除并保存全部矩阵费率，再使用公式直接计费。' : undefined"
+                :blocked="matrixDirty || loading.rules || (Boolean(getApi().getRulesBatch) && !ruleFingerprint) || matrixPricingRules.length > 0"
+                :blocked-reason="loading.rules ? '正在加载当前费目计价配置，请稍候。' : (Boolean(getApi().getRulesBatch) && !ruleFingerprint) ? '计价配置尚未成功加载，请刷新当前费目后继续维护。' : matrixPricingRules.length > 0 ? '动态矩阵中仍有费率规则，请先删除并保存全部矩阵费率，再使用公式直接计费。' : undefined"
                 @saved="formulaPricingSaved"
                 @assets="refreshFormulaAssets"
                 @options="handleConditionOptionSearch"
@@ -3794,6 +3984,8 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
         @copy="copyMatrixRow"
         @remove="deleteMatrixRow"
         @move="moveMatrixRow"
+        @option-search="handleMatrixOptionSearch"
+        @option-load-more="handleMatrixOptionLoadMore"
 
 
       />
@@ -3893,8 +4085,8 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
             <el-table-column label="类型/来源" min-width="125">
               <template #default="{ row }">
                 <div>{{ variableTypeText(row) }}</div>
-                <div class="cell-subtitle">运行值：{{ variableSourceText(row.variableSourceType || row.sourceType) }}</div>
-                <div class="cell-subtitle">选项：{{ variableOptionSourceText(row) }}</div>
+                <div class="cell-subtitle">计费输入：{{ variableSourceText(row.variableSourceType || row.sourceType) }}</div>
+                <div class="cell-subtitle">候选项：{{ variableOptionSourceText(row) }}</div>
               </template>
             </el-table-column>
             <el-table-column label="使用角色" min-width="170">
@@ -3950,8 +4142,8 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
             <el-table-column label="类型/来源" min-width="135">
               <template #default="{ row }">
                 <div>{{ variableTypeText(row) }}</div>
-                <div class="cell-subtitle">运行值：{{ variableSourceText(row.sourceType) }}</div>
-                <div class="cell-subtitle">选项：{{ variableOptionSourceText(row) }}</div>
+                <div class="cell-subtitle">计费输入：{{ variableSourceText(row.sourceType) }}</div>
+                <div class="cell-subtitle">候选项：{{ variableOptionSourceText(row) }}</div>
               </template>
             </el-table-column>
           </el-table>
@@ -3963,108 +4155,71 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
       </template>
     </el-dialog>
 
-    <el-dialog v-model="variableDialogVisible" :title="variableForm.variableId ? '编辑要素' : '新增要素'" width="900px" destroy-on-close>
-      <el-form ref="variableFormRef" :model="variableForm" :rules="variableRules" label-width="104px">
+    <el-dialog v-model="variableDialogVisible" :title="variableForm.variableId ? '编辑要素' : '新增要素'" width="720px" destroy-on-close>
+      <el-form ref="variableFormRef" :model="variableForm" :rules="variableRules" label-width="108px">
         <div class="dialog-grid">
           <el-form-item label="要素编码" prop="variableCode"><el-input v-model="variableForm.variableCode" /></el-form-item>
           <el-form-item label="要素名称" prop="variableName"><el-input v-model="variableForm.variableName" /></el-form-item>
           <el-form-item label="要素分组">
             <el-select v-model="variableForm.groupId" clearable><el-option v-for="group in variableGroups" :key="group.groupId" :label="group.groupName" :value="group.groupId" /></el-select>
           </el-form-item>
-          <el-form-item label="要素类型" prop="variableType">
-            <el-select v-model="variableForm.variableType">
-              <el-option v-for="item in dictOptions('cost_variable_type')" :key="item.value" :label="item.label" :value="item.value" />
+          <el-form-item label="类型" prop="elementValueType">
+            <el-select v-model="variableForm.elementValueType" @change="handleElementValueTypeChange">
+              <el-option v-for="item in elementValueTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
+          </el-form-item>          <el-form-item label="取值路径" class="span-2">
+            <el-input v-model="variableForm.dataPath" placeholder="相对于计费输入记录的路径，如 weighbridge.cargoCode" />
           </el-form-item>
-          <el-form-item label="来源类型" prop="sourceType">
-            <el-select v-model="variableForm.sourceType">
-              <el-option v-for="item in dictOptions('cost_variable_source_type')" :key="item.value" :label="item.label" :value="item.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="数据类型">
-            <el-select v-model="variableForm.dataType">
-              <el-option v-for="item in dictOptions('cost_variable_data_type')" :key="item.value" :label="item.label" :value="item.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="来源系统"><el-input v-model="variableForm.sourceSystem" /></el-form-item>
-          <el-form-item label="取值路径"><el-input v-model="variableForm.dataPath" /></el-form-item>
-          <el-form-item label="选项来源">
-            <el-select v-model="variableForm.optionSourceType" @change="handleOptionSourceTypeChange">
-              <el-option v-for="item in dictOptions('cost_variable_option_source_type')" :key="item.value" :label="item.label" :value="item.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item v-if="['BUSINESS_DICT', 'BUSINESS_MASTER'].includes(variableForm.optionSourceType)" label="选项目录编码">
-            <el-input v-model="variableForm.optionSourceCode" placeholder="由宿主业务系统适配器解释，如 cargo、port" />
-          </el-form-item>
-          <el-form-item v-if="['BUSINESS_DICT', 'BUSINESS_MASTER'].includes(variableForm.optionSourceType)" label="选项配置JSON" class="span-2">
-            <JsonEditor v-model="variableForm.optionConfigJson" :rows="2" title="选项配置 JSON" placeholder="可选；仅放适配器路由/字段配置，不放业务数据明细" />
-          </el-form-item>
-          <template v-if="variableForm.sourceType === 'DICT'">
-            <el-form-item label="核算字典类型"><el-input v-model="variableForm.dictType" placeholder="例如 cost_business_domain" /></el-form-item>
+          <template v-if="variableForm.elementValueType === 'DICTIONARY'">
+            <el-form-item label="字典来源">
+              <el-select v-model="variableForm.dictionarySource" @change="handleDictionarySourceChange">
+                <el-option label="业务系统字典" value="BUSINESS_DICT" />
+                <el-option label="计费平台字典" value="PLATFORM_DICT" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="字典类型">
+              <div class="option-catalog-control">
+                <el-input
+                  v-model="dictionaryCode"
+                  :placeholder="variableForm.dictionarySource === 'PLATFORM_DICT' ? '如 cost_business_domain' : '如 audit_node'"
+                />
+                <el-button
+                  v-if="variableForm.dictionarySource === 'BUSINESS_DICT' && dictionaryCode && getApi().previewOptionCatalog"
+                  :loading="optionCatalogTesting[dictionaryCode] === true"
+                  @click="previewOptionCatalog(dictionaryCode, 'BUSINESS_DICT')"
+                >测试</el-button>
+              </div>
+            </el-form-item>
+            <div class="span-2 element-type-hint">填写真实字典类型编码；矩阵按该类型拉取字典项，显示名称并保存值编码。</div>
           </template>
-          <template v-if="variableForm.sourceType === 'REMOTE'">
-            <el-form-item label="远程接口" class="span-2"><el-input v-model="variableForm.remoteApi" /></el-form-item>
-            <div class="remote-editor-actions span-2">
-              <el-button v-if="api().testRemoteVariable" :icon="Connection" :loading="loading.detail" @click="testRemoteVariable">测试接口</el-button>
-              <el-button v-if="api().previewRemoteVariable" :icon="View" :loading="loading.detail" @click="previewRemoteVariable">预览数据</el-button>
-            </div>
-            <el-form-item label="请求方式">
-              <el-select v-model="variableForm.requestMethod">
-                <el-option label="GET" value="GET" /><el-option label="POST" value="POST" />
-                <el-option label="PUT" value="PUT" /><el-option label="DELETE" value="DELETE" />
-              </el-select>
+          <template v-else-if="variableForm.elementValueType === 'BUSINESS_MASTER'">
+            <el-form-item label="主数据目录" class="span-2">
+              <div class="option-catalog-control">
+                <el-select
+                  v-model="variableForm.optionSourceCode"
+                  filterable
+                  clearable
+                  :disabled="!businessMasterOptionCatalogs.length"
+                  :placeholder="businessMasterOptionCatalogs.length ? '请选择业务主数据目录' : '尚未接入主数据，请联系开发人员'"
+                >
+                  <el-option v-for="item in businessMasterOptionCatalogs" :key="item.code" :label="item.name" :value="item.code" />
+                </el-select>
+                <el-button
+                  v-if="variableForm.optionSourceCode && getApi().previewOptionCatalog"
+                  :loading="optionCatalogTesting[variableForm.optionSourceCode] === true"
+                  @click="previewOptionCatalog(variableForm.optionSourceCode, 'BUSINESS_MASTER')"
+                >测试目录</el-button>
+              </div>
             </el-form-item>
-            <el-form-item label="内容类型"><el-input v-model="variableForm.contentType" /></el-form-item>
-            <el-form-item label="鉴权方式">
-              <el-select v-model="variableForm.authType">
-                <el-option v-for="item in dictOptions('cost_variable_auth_type')" :key="item.value" :label="item.label" :value="item.value" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="同步方式">
-              <el-select v-model="variableForm.syncMode">
-                <el-option v-for="item in dictOptions('cost_variable_sync_mode')" :key="item.value" :label="item.label" :value="item.value" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="缓存策略">
-              <el-select v-model="variableForm.cachePolicy">
-                <el-option v-for="item in dictOptions('cost_variable_cache_policy')" :key="item.value" :label="item.label" :value="item.value" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="失败兜底">
-              <el-select v-model="variableForm.fallbackPolicy">
-                <el-option v-for="item in dictOptions('cost_variable_fallback_policy')" :key="item.value" :label="item.label" :value="item.value" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="适配器类型">
-              <el-select v-model="variableForm.adapterType">
-                <el-option label="标准响应" value="STANDARD" /><el-option label="根数组" value="ROOT_ARRAY" />
-                <el-option label="分页响应" value="PAGE_ENVELOPE" /><el-option label="单对象" value="SINGLE_OBJECT" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="鉴权配置" class="span-2"><JsonEditor v-model="variableForm.authConfigJson" :rows="4" placeholder="JSON；已配置密钥编辑时显示为掩码" /></el-form-item>
-            <el-form-item label="查询参数" class="span-2"><JsonEditor v-model="variableForm.queryConfigJson" :rows="3" /></el-form-item>
-            <el-form-item label="请求头配置" class="span-2"><JsonEditor v-model="variableForm.requestHeadersJson" :rows="3" /></el-form-item>
-            <el-form-item label="请求体模板" class="span-2"><JsonEditor v-model="variableForm.bodyTemplateJson" :rows="4" /></el-form-item>
-            <el-form-item label="响应提取" class="span-2"><JsonEditor v-model="variableForm.responseConfigJson" :rows="3" /></el-form-item>
-            <el-form-item label="字段映射" class="span-2"><JsonEditor v-model="variableForm.mappingConfigJson" :rows="3" /></el-form-item>
-            <el-form-item label="分页策略" class="span-2"><JsonEditor v-model="variableForm.pageConfigJson" :rows="3" /></el-form-item>
-            <el-form-item label="适配器配置" class="span-2"><JsonEditor v-model="variableForm.adapterConfigJson" :rows="3" /></el-form-item>
+            <div class="span-2 element-type-hint">由项目开发人员接入业务主数据。矩阵支持搜索选择，计费时使用业务编码。</div>
           </template>
-          <template v-if="variableForm.sourceType === 'FORMULA' || variableForm.variableType === 'FORMULA'">
-            <el-form-item label="公式编码"><el-input v-model="variableForm.formulaCode" /></el-form-item>
-            <el-form-item label="公式表达式" class="span-2">
-              <FormulaCalculatorEditor v-model="variableForm.formulaExpr" :variables="formulaVariableOptions" :available-variable-codes="formulaVariableCodes" :fee-codes="allFeeCodes" placeholder="点按计算器或直接输入，例如：V.quantity * 2.5" />
-            </el-form-item>
-          </template>
-          <el-form-item label="默认值"><el-input v-model="variableForm.defaultValue" /></el-form-item>
-          <el-form-item label="小数精度"><el-input-number v-model="variableForm.precisionScale" :min="0" :max="12" /></el-form-item>
-          <el-form-item label="排序"><el-input-number v-model="variableForm.sortNo" :min="0" /></el-form-item>
-          <el-form-item label="状态">
-            <el-select v-model="variableForm.status">
-              <el-option v-for="item in dictOptions('cost_variable_status')" :key="item.value" :label="item.label" :value="item.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="备注" class="span-2"><el-input v-model="variableForm.remark" type="textarea" :rows="2" /></el-form-item>
+          <el-alert
+            v-if="['REMOTE', 'FORMULA'].includes(String(variableForm.sourceType || '').toUpperCase())"
+            class="span-2"
+            type="info"
+            :closable="false"
+            title="该要素保留历史取值配置；切换类型后将改为从计费输入记录取值。金额公式请在费目计价方式中配置。"
+          />
         </div>
       </el-form>
       <template #footer><el-button @click="variableDialogVisible = false">取消</el-button><el-button type="primary" :loading="loading.saving" v-hasPermi="['cost:lite:variable:write', 'cost:lite:manage']" @click="saveVariable">保存</el-button></template>
@@ -4235,7 +4390,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
         <el-table-column label="操作" width="210" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" :icon="View" title="查看版本详情" @click="showFormulaVersion(row)" />
-            <el-button v-if="api().getFormulaVersion && api().getFormula" link type="primary" @click="compareFormulaVersion(row)">比对当前</el-button>
+            <el-button v-if="getApi().getFormulaVersion && getApi().getFormula" link type="primary" @click="compareFormulaVersion(row)">比对当前</el-button>
             <el-button link type="warning" :icon="Refresh" title="回退为当前版" v-hasPermi="['cost:lite:formula:write', 'cost:lite:manage']" @click="rollbackFormulaVersion(row)" />
           </template>
         </el-table-column>
@@ -5346,6 +5501,21 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", warnUnsavedPric
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: 16px;
+}
+
+.option-catalog-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.option-catalog-control > :deep(.el-select),
+.option-catalog-control > :deep(.el-input) {
+  flex: 1;
+  width: auto;
+  min-width: 0;
 }
 
 .dialog-grid .span-2 {
