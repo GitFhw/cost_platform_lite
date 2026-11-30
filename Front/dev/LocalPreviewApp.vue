@@ -5,6 +5,7 @@ import { COST_LITE_PAGE_ROUTES } from "../src/costLiteRoutes";
 import CostLiteWorkbench from "../src/CostLiteWorkbench.vue";
 import CostLiteFormalPage from "../src/CostLiteFormalPage.vue";
 import CostLiteResultsPage from "../src/CostLiteResultsPage.vue";
+import ApiPlatformPrototype from "./ApiPlatformPrototype.vue";
 
 const props = defineProps<{ api: CostLiteApi }>();
 const currentPath = computed(() => {
@@ -20,10 +21,12 @@ const currentPath = computed(() => {
       <a :href="COST_LITE_PAGE_ROUTES.workbench" :aria-current="currentPath === '/' ? 'page' : undefined">配置工作台</a>
       <a :href="COST_LITE_PAGE_ROUTES.formalAccounting" :aria-current="currentPath === COST_LITE_PAGE_ROUTES.formalAccounting ? 'page' : undefined">正式核算</a>
       <a :href="COST_LITE_PAGE_ROUTES.feeQuery" :aria-current="currentPath === COST_LITE_PAGE_ROUTES.feeQuery ? 'page' : undefined">费用查询</a>
+      <a href="/api-platform-proposal" :aria-current="currentPath === '/api-platform-proposal' ? 'page' : undefined">接口平台方案</a>
     </nav>
     <CostLiteWorkbench v-if="currentPath === '/'" :api="props.api" />
     <CostLiteFormalPage v-else-if="currentPath === COST_LITE_PAGE_ROUTES.formalAccounting" :api="props.api" />
     <CostLiteResultsPage v-else-if="currentPath === COST_LITE_PAGE_ROUTES.feeQuery" :api="props.api" />
+    <ApiPlatformPrototype v-else-if="currentPath === '/api-platform-proposal'" />
     <el-empty v-else description="没有这个计费页面" />
   </div>
 </template>
