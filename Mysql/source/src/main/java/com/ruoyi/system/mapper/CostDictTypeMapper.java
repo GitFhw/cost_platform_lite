@@ -1,6 +1,6 @@
 package com.ruoyi.system.mapper;
 
-import com.ruoyi.common.core.domain.entity.SysDictType;
+import com.ruoyi.common.core.domain.entity.CostDictType;
 
 import java.util.List;
 
@@ -9,7 +9,7 @@ import java.util.List;
  *
  * @author ruoyi
  */
-public interface SysDictTypeMapper {
+public interface CostDictTypeMapper {
     /**
      * 根据条件分页查询字典类型
      *
@@ -17,14 +17,14 @@ public interface SysDictTypeMapper {
      *
      * @return 字典类型集合信息
      */
-    public List<SysDictType> selectDictTypeList(SysDictType dictType);
+    public List<CostDictType> selectDictTypeList(CostDictType dictType);
 
     /**
      * 根据所有字典类型
      *
      * @return 字典类型集合信息
      */
-    public List<SysDictType> selectDictTypeAll();
+    public List<CostDictType> selectDictTypeAll();
 
     /**
      * 根据字典类型ID查询信息
@@ -33,7 +33,7 @@ public interface SysDictTypeMapper {
      *
      * @return 字典类型
      */
-    public SysDictType selectDictTypeById(Long dictId);
+    public CostDictType selectDictTypeById(Long dictId);
 
     /**
      * 根据字典类型查询信息
@@ -42,7 +42,7 @@ public interface SysDictTypeMapper {
      *
      * @return 字典类型
      */
-    public SysDictType selectDictTypeByType(String dictType);
+    public CostDictType selectDictTypeByType(String dictType);
 
     /**
      * 通过字典ID删除字典信息
@@ -69,7 +69,7 @@ public interface SysDictTypeMapper {
      *
      * @return 结果
      */
-    public int insertDictType(SysDictType dictType);
+    public int insertDictType(CostDictType dictType);
 
     /**
      * 修改字典类型信息
@@ -78,7 +78,7 @@ public interface SysDictTypeMapper {
      *
      * @return 结果
      */
-    public int updateDictType(SysDictType dictType);
+    public int updateDictType(CostDictType dictType);
 
     /**
      * 校验字典类型称是否唯一
@@ -87,5 +87,5 @@ public interface SysDictTypeMapper {
      *
      * @return 结果
      */
-    public SysDictType checkDictTypeUnique(String dictType);
+    public CostDictType checkDictTypeUnique(String dictType);
 }

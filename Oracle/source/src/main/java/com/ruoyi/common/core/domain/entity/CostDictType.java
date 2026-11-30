@@ -1,5 +1,6 @@
 package com.ruoyi.common.core.domain.entity;
 
+import com.baomidou.mybatisplus.annotation.TableName;
 import com.ruoyi.common.annotation.Excel;
 import com.ruoyi.common.annotation.Excel.ColumnType;
 import com.ruoyi.common.core.domain.BaseEntity;
@@ -10,11 +11,12 @@ import org.apache.commons.lang3.builder.ToStringBuilder;
 import org.apache.commons.lang3.builder.ToStringStyle;
 
 /**
- * 字典类型表 sys_dict_type
+ * 字典类型表 cost_dict_type
  *
  * @author ruoyi
  */
-public class SysDictType extends BaseEntity {
+@TableName("cost_dict_type")
+public class CostDictType extends BaseEntity {
     private static final long serialVersionUID = 1L;
 
     /**

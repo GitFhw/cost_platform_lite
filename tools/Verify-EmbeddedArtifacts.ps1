@@ -220,7 +220,7 @@ function Test-SchemaBoundary {
         "cost_simulation_record",
         "cost_audit_log"
     )
-    $dictionaryTables = @("sys_dict_type", "sys_dict_data")
+    $dictionaryTables = @("cost_dict_type", "cost_dict_data")
     $formalCostTables = @(
         "cost_bill_period",
         "cost_recalc_order",

@@ -75,7 +75,7 @@ where table_schema = database()
   and table_name like 'cost\_%';
 ```
 
-完整初始化后应包含配置、试算和正式核算所需的 `cost_*` 表，以及 `sys_dict_type`、`sys_dict_data`。脚本不应创建其他 `sys_*` 表或业务表。
+完整初始化后应包含配置、试算和正式核算所需的 `cost_*` 表，以及 `cost_dict_type`、`cost_dict_data`。脚本不应创建其他 `sys_*` 表或业务表。
 
 ## 4. 历史兼容资料：启动独立计费服务 Jar（不属于当前交付）
 
@@ -294,7 +294,7 @@ Starter 只注册代理 Controller，不接管宿主鉴权。应由宿主安全�
 
 计费数据库始终保存稳定业务编码。工作台的“选项来源”与变量的“运行时取值来源”分开：运行时建议由业务系统传入 `INPUT` 编码，维护页再根据要素配置加载中文名称和可选值。
 
-`PLATFORM_DICT` 继续通过 `/cost/dictionary/options` 读取轻量库的 `sys_dict_data`，平台字典类型必须使用 `cost_` 前缀。`BUSINESS_DICT` 和 `BUSINESS_MASTER` 通过 `/cost/variable/options` 查询宿主适配器，前者适合业务小字典，后者适合国家地区、货名、港口等需要关键字分页的主数据；两者都不会把业务表复制到轻量库。
+`PLATFORM_DICT` 继续通过 `/cost/dictionary/options` 读取轻量库的 `cost_dict_data`，平台字典类型必须使用 `cost_` 前缀。`BUSINESS_DICT` 和 `BUSINESS_MASTER` 通过 `/cost/variable/options` 查询宿主适配器，前者适合业务小字典，后者适合国家地区、货名、港口等需要关键字分页的主数据；两者都不会把业务表复制到轻量库。
 
 ```yaml
 cost:
@@ -485,7 +485,7 @@ curl -H "X-Cost-Lite-Token: $ADMIN_TOKEN" \
 
 ## 18. 高基数要素和规则组合
 
-货种、客户、船舶等数据量较大时，不要把全量数据初始化到 `sys_dict_data`，也不要在 `cost_*` 表复制业务主数据。计费输入只传业务编码，例如 `goodsCode`；如果规则需要业务系统补充分类，就由业务系统在调用计费核心前查询并同时传入 `goodsCategory`。当前轻量 Jar 的运行态 `REMOTE` 要素只解析请求中的 `remoteContext`、`remotePayload` 或 `remoteData`，不会在每笔计费时根据 `remoteApi` 自动发起外部 HTTP；`remoteApi` 目前用于连接测试、数据预览和保留母体配置兼容性。后续要做真正的实时自动取数，应由宿主先补齐远程上下文，或单独接入可插拔运行时取数适配器，并明确超时、缓存、失败兜底和批量合并策略。
+货种、客户、船舶等数据量较大时，不要把全量数据初始化到 `cost_dict_data`，也不要在 `cost_*` 表复制业务主数据。计费输入只传业务编码，例如 `goodsCode`；如果规则需要业务系统补充分类，就由业务系统在调用计费核心前查询并同时传入 `goodsCategory`。当前轻量 Jar 的运行态 `REMOTE` 要素只解析请求中的 `remoteContext`、`remotePayload` 或 `remoteData`，不会在每笔计费时根据 `remoteApi` 自动发起外部 HTTP；`remoteApi` 目前用于连接测试、数据预览和保留母体配置兼容性。后续要做真正的实时自动取数，应由宿主先补齐远程上下文，或单独接入可插拔运行时取数适配器，并明确超时、缓存、失败兜底和批量合并策略。
 
 配置人员需要选择货种时，宿主适配器从受权限保护的业务接口或业务表分页查询，例如 `GET /business/goods/options?keyword=钢&pageNum=1&pageSize=20&value=G001`，再转换成 `CostLiteOptionPage`。工作台只保存编码到规则比较值，不直接访问客户数据库；如果某个系统暂时不提供适配器，仍可使用文本输入保存业务编码。
 

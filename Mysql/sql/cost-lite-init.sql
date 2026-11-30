@@ -413,7 +413,7 @@ set foreign_key_checks = 1;
 -- =========================================================
 -- The two dictionary tables keep the mother platform entity contract.
 -- No other RuoYi sys_* table is required by the lightweight package.
-create table sys_dict_type
+create table cost_dict_type
 (
   dict_id          bigint          not null auto_increment comment '字典主键',
   dict_name        varchar(100)    default '' comment '字典名称',
@@ -425,10 +425,10 @@ create table sys_dict_type
   update_time      datetime        default null comment '更新时间',
   remark           varchar(500)    default null comment '备注',
   primary key (dict_id),
-  unique key uk_sys_dict_type_type (dict_type)
+  unique key uk_cost_dict_type_type (dict_type)
 ) engine=innodb default charset=utf8mb4 collate=utf8mb4_general_ci comment='轻量计费字典类型表';
 
-create table sys_dict_data
+create table cost_dict_data
 (
   dict_code        bigint          not null auto_increment comment '字典编码',
   dict_sort        int             default 0 comment '字典排序',
@@ -445,11 +445,11 @@ create table sys_dict_data
   update_time      datetime        default null comment '更新时间',
   remark           varchar(500)    default null comment '备注',
   primary key (dict_code),
-  key idx_sys_dict_data_type (dict_type, dict_sort, status),
-  unique key uk_sys_dict_data_type_value (dict_type, dict_value)
+  key idx_cost_dict_data_type (dict_type, dict_sort, status),
+  unique key uk_cost_dict_data_type_value (dict_type, dict_value)
 ) engine=innodb default charset=utf8mb4 collate=utf8mb4_general_ci comment='轻量计费字典数据表';
 
-insert into sys_dict_type (dict_name, dict_type, status, create_by, create_time, remark)
+insert into cost_dict_type (dict_name, dict_type, status, create_by, create_time, remark)
 select seed.dict_name, seed.dict_type, '0', 'cost-lite', current_timestamp, seed.remark
 from (
   select '核算-业务域' dict_name, 'cost_business_domain' dict_type, '场景、费目、要素和规则使用的业务域' remark
@@ -478,10 +478,10 @@ from (
   union all select '核算-试算状态', 'cost_simulation_status', '同步计费和试算状态'
 ) seed
 where not exists (
-  select 1 from sys_dict_type current_type where current_type.dict_type = seed.dict_type
+  select 1 from cost_dict_type current_type where current_type.dict_type = seed.dict_type
 );
 
-insert into sys_dict_data
+insert into cost_dict_data
   (dict_sort, dict_label, dict_value, dict_type, css_class, list_class, is_default, status, create_by, create_time, remark)
 select seed.dict_sort, seed.dict_label, seed.dict_value, seed.dict_type, null, seed.list_class,
        seed.is_default, '0', 'cost-lite', current_timestamp, seed.remark
@@ -584,7 +584,7 @@ from (
   union all select 3, '部分失败', 'PARTIAL', 'cost_simulation_status', 'warning', 'N', '批量试算部分记录失败'
 ) seed
 where not exists (
-  select 1 from sys_dict_data current_data
+  select 1 from cost_dict_data current_data
   where current_data.dict_type = seed.dict_type and current_data.dict_value = seed.dict_value
 );
 
@@ -963,7 +963,7 @@ create table cost_open_app (
 set foreign_key_checks = 1;
 
 -- Required formal accounting dictionaries; both dictionary tables are created above in this script.
-insert into sys_dict_type (dict_name, dict_type, status, create_by, create_time, remark)
+insert into cost_dict_type (dict_name, dict_type, status, create_by, create_time, remark)
 select seed.dict_name, seed.dict_type, '0', 'cost-lite', current_timestamp, seed.remark
 from (
   select '核算-正式任务类型' dict_name, 'cost_calc_task_type' dict_type, '正式任务类型' remark
@@ -971,10 +971,10 @@ from (
   union all select '核算-结果状态', 'cost_result_status', '正式结果状态'
 ) seed
 where not exists (
-  select 1 from sys_dict_type current_type where current_type.dict_type = seed.dict_type
+  select 1 from cost_dict_type current_type where current_type.dict_type = seed.dict_type
 );
 
-insert into sys_dict_data
+insert into cost_dict_data
   (dict_sort, dict_label, dict_value, dict_type, css_class, list_class, is_default, status, create_by, create_time, remark)
 select seed.dict_sort, seed.dict_label, seed.dict_value, seed.dict_type, null, seed.list_class,
        seed.is_default, '0', 'cost-lite', current_timestamp, seed.remark
@@ -992,7 +992,7 @@ from (
   union all select 3, '调整后', 'ADJUSTED', 'cost_result_status', 'warning', 'N', '结果经调整'
 ) seed
 where not exists (
-  select 1 from sys_dict_data current_data
+  select 1 from cost_dict_data current_data
   where current_data.dict_type = seed.dict_type and current_data.dict_value = seed.dict_value
 );
 

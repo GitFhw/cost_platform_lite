@@ -3,10 +3,10 @@ package com.ruoyi.lite.controller;
 import com.costplatform.lite.extension.CostLiteOption;
 import com.costplatform.lite.extension.CostLiteOptionPage;
 import com.ruoyi.common.core.domain.AjaxResult;
-import com.ruoyi.common.core.domain.entity.SysDictData;
+import com.ruoyi.common.core.domain.entity.CostDictData;
 import com.ruoyi.lite.config.CostLiteProperties;
 import com.ruoyi.system.domain.cost.CostVariable;
-import com.ruoyi.system.mapper.SysDictDataMapper;
+import com.ruoyi.system.mapper.CostDictDataMapper;
 import com.ruoyi.system.service.cost.ICostVariableService;
 import org.junit.jupiter.api.Test;
 
@@ -24,7 +24,7 @@ import static org.mockito.Mockito.when;
 class CostLiteDictionaryControllerTest {
     @Test
     void dictionaryEndpointReturnsDisabledItemsForHistoricalEcho() {
-        SysDictDataMapper mapper = mock(SysDictDataMapper.class);
+        CostDictDataMapper mapper = mock(CostDictDataMapper.class);
         when(mapper.selectAllDictDataByType("cost_trade_type")).thenReturn(List.of(
                 dictRow(10L, 10L, "外贸", "OUT", "0"),
                 dictRow(11L, 20L, "历史内贸", "IN", "1")));
@@ -45,7 +45,7 @@ class CostLiteDictionaryControllerTest {
 
     @Test
     void platformVariableOptionsKeepDisabledItemsVisibleButNotSelectable() {
-        SysDictDataMapper mapper = mock(SysDictDataMapper.class);
+        CostDictDataMapper mapper = mock(CostDictDataMapper.class);
         when(mapper.selectAllDictDataByType("cost_trade_type")).thenReturn(List.of(
                 dictRow(10L, 10L, "外贸", "OUT", "0"),
                 dictRow(11L, 20L, "历史内贸", "IN", "1")));
@@ -74,7 +74,7 @@ class CostLiteDictionaryControllerTest {
 
     @Test
     void dictionaryMappingQueriesHostTypeAndReturnsStableCostCode() {
-        SysDictDataMapper mapper = mock(SysDictDataMapper.class);
+        CostDictDataMapper mapper = mock(CostDictDataMapper.class);
         when(mapper.selectAllDictDataByType("host_trade_type")).thenReturn(List.of(
                 dictRow(10L, 10L, "外贸", "Y", "0")));
         CostLiteProperties properties = new CostLiteProperties();
@@ -91,8 +91,8 @@ class CostLiteDictionaryControllerTest {
         verify(mapper).selectAllDictDataByType("host_trade_type");
     }
 
-    private static SysDictData dictRow(Long code, Long sort, String label, String value, String status) {
-        SysDictData row = new SysDictData();
+    private static CostDictData dictRow(Long code, Long sort, String label, String value, String status) {
+        CostDictData row = new CostDictData();
         row.setDictCode(code);
         row.setDictSort(sort);
         row.setDictLabel(label);

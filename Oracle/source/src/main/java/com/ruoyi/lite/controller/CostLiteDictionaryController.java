@@ -1,10 +1,10 @@
 package com.ruoyi.lite.controller;
 
 import com.ruoyi.common.core.domain.AjaxResult;
-import com.ruoyi.common.core.domain.entity.SysDictData;
+import com.ruoyi.common.core.domain.entity.CostDictData;
 import com.ruoyi.lite.config.CostLiteProperties;
 import com.ruoyi.lite.web.CostLiteControllerSupport;
-import com.ruoyi.system.mapper.SysDictDataMapper;
+import com.ruoyi.system.mapper.CostDictDataMapper;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -29,10 +29,10 @@ import java.util.regex.Pattern;
 public class CostLiteDictionaryController extends CostLiteControllerSupport {
     private static final Pattern COST_DICT_TYPE = Pattern.compile("cost_[a-z0-9_]+");
 
-    private final SysDictDataMapper dictDataMapper;
+    private final CostDictDataMapper dictDataMapper;
 
     public CostLiteDictionaryController(CostLiteProperties properties,
-                                        SysDictDataMapper dictDataMapper) {
+                                        CostDictDataMapper dictDataMapper) {
         super(properties);
         this.dictDataMapper = dictDataMapper;
     }
@@ -45,9 +45,9 @@ public class CostLiteDictionaryController extends CostLiteControllerSupport {
             List<Map<String, Object>> options = new ArrayList<>();
             String storageDictType = properties.getDictionary().resolveType(dictType);
             // 下拉既承担新增规则选项，也承担历史规则回显；停用项必须返回但只能置灰。
-            List<SysDictData> rows = dictDataMapper.selectAllDictDataByType(storageDictType);
+            List<CostDictData> rows = dictDataMapper.selectAllDictDataByType(storageDictType);
             if (rows != null) {
-                for (SysDictData row : rows) {
+                for (CostDictData row : rows) {
                     Map<String, Object> option = new LinkedHashMap<>();
                     option.put("label", row.getDictLabel());
                     option.put("value", properties.getDictionary()

@@ -44,7 +44,7 @@
 
 1. 识别目标项目的 Spring Boot 大版本、Java 版本、Maven/Gradle 构建方式、Vue 版本和组件库。
 2. 检查目标项目是否已有 `/cost/**` 路由、同名 Bean、同名依赖、全局登录拦截器、网关转发规则和前端菜单。
-3. 检查数据库类型，并确认目标库中是否已经存在 `cost_*`、`sys_dict_type`、`sys_dict_data` 同名表。存在同名表时先比对字段和索引，禁止直接覆盖。
+3. 检查数据库类型，并确认目标库中是否已经存在 `cost_*`、`cost_dict_type`、`cost_dict_data` 同名表。存在同名表时先比对字段和索引，禁止直接覆盖。
 4. Java 8 + Spring Boot 2.x Servlet 项目检查对应数据库的 `starter`；其他项目检查对应数据库的 `backend-integration` 和独立运行 Jar，只使用匹配的集成入口。当前交付包不把 Boot 2 的 `javax.*` 依赖与 Boot 3 的 `jakarta.*` 依赖混装。
 5. 检查当前 Git 工作区，保留用户已有改动，不使用 `git reset --hard`、`git checkout --` 或其他破坏性回退命令。
 
@@ -116,7 +116,7 @@ cost:
 
 初始化原则：
 
-- 只初始化轻量工作台和计费运行所需的母体 `cost_*` 表，以及页面实际需要的 `sys_dict_type`、`sys_dict_data` 字典数据。
+- 只初始化轻量工作台和计费运行所需的母体 `cost_*` 表，以及页面实际需要的 `cost_dict_type`、`cost_dict_data` 字典数据。
 - 不迁移 RuoYi 其他 `sys_*` 表、账单明细、宿主业务表和无关基础设施表。
 - 独立计费库和业务库同库两种方式都要支持，表名和字段不变。
 - 先备份并检查外键、索引、字符集、大小写规则和已有表结构。

@@ -51,11 +51,11 @@ export function buildSgmtgsDictionarySql(config) {
   const statements = ["-- SGMTGS equipment draft dictionaries; local development MySQL only.", "SET NAMES utf8mb4;", "START TRANSACTION;"];
   for (const [type, entries] of Object.entries(config.dictionaries)) {
     const quotedType = "'" + escape(type) + "'";
-    statements.push("INSERT INTO sys_dict_type (dict_name, dict_type, status, create_by, remark)\nSELECT '" + escape(type.replace("cost_sgmtgs_", "SGMTGS 设备-")) + "', " + quotedType + ", '0', 'cost-lite', 'SGMTGS 2026 设备费率规则显示选项'\nWHERE NOT EXISTS (SELECT 1 FROM sys_dict_type WHERE dict_type=" + quotedType + ");");
+    statements.push("INSERT INTO cost_dict_type (dict_name, dict_type, status, create_by, remark)\nSELECT '" + escape(type.replace("cost_sgmtgs_", "SGMTGS 设备-")) + "', " + quotedType + ", '0', 'cost-lite', 'SGMTGS 2026 设备费率规则显示选项'\nWHERE NOT EXISTS (SELECT 1 FROM cost_dict_type WHERE dict_type=" + quotedType + ");");
     const seed = entries.map(([label, value], index) => "SELECT " + (index + 1) + " dict_sort, '" + escape(label) + "' dict_label, '" + escape(value) + "' dict_value").join("\nUNION ALL\n");
-    statements.push("INSERT INTO sys_dict_data (dict_sort, dict_label, dict_value, dict_type, status, create_by)\nSELECT seed.dict_sort, seed.dict_label, seed.dict_value, " + quotedType + ", '0', 'cost-lite'\nFROM (\n" + seed + "\n) seed\nWHERE NOT EXISTS (SELECT 1 FROM sys_dict_data current_data WHERE current_data.dict_type=" + quotedType + " AND current_data.dict_value=seed.dict_value);");
+    statements.push("INSERT INTO cost_dict_data (dict_sort, dict_label, dict_value, dict_type, status, create_by)\nSELECT seed.dict_sort, seed.dict_label, seed.dict_value, " + quotedType + ", '0', 'cost-lite'\nFROM (\n" + seed + "\n) seed\nWHERE NOT EXISTS (SELECT 1 FROM cost_dict_data current_data WHERE current_data.dict_type=" + quotedType + " AND current_data.dict_value=seed.dict_value);");
   }
-  statements.push("INSERT INTO sys_dict_data (dict_sort, dict_label, dict_value, dict_type, status, create_by) SELECT seed.dict_sort, seed.dict_label, seed.dict_value, 'cost_unit_code', '0', 'cost-lite' FROM (SELECT 9 dict_sort, '小时' dict_label, '小时' dict_value UNION ALL SELECT 10, '舱', '舱') seed WHERE NOT EXISTS (SELECT 1 FROM sys_dict_data current_data WHERE current_data.dict_type='cost_unit_code' AND current_data.dict_value=seed.dict_value);");
+  statements.push("INSERT INTO cost_dict_data (dict_sort, dict_label, dict_value, dict_type, status, create_by) SELECT seed.dict_sort, seed.dict_label, seed.dict_value, 'cost_unit_code', '0', 'cost-lite' FROM (SELECT 9 dict_sort, '小时' dict_label, '小时' dict_value UNION ALL SELECT 10, '舱', '舱') seed WHERE NOT EXISTS (SELECT 1 FROM cost_dict_data current_data WHERE current_data.dict_type='cost_unit_code' AND current_data.dict_value=seed.dict_value);");
   statements.push("COMMIT;");
   return statements.join("\n\n") + "\n";
 }

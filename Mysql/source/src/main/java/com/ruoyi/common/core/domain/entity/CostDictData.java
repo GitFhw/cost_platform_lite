@@ -1,20 +1,22 @@
 package com.ruoyi.common.core.domain.entity;
 
+import com.baomidou.mybatisplus.annotation.TableName;
 import com.ruoyi.common.annotation.Excel;
 import com.ruoyi.common.annotation.Excel.ColumnType;
 import com.ruoyi.common.constant.UserConstants;
 import com.ruoyi.common.core.domain.BaseEntity;
-import javax.validation.constraints.NotBlank;
-import javax.validation.constraints.Size;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.apache.commons.lang3.builder.ToStringBuilder;
 import org.apache.commons.lang3.builder.ToStringStyle;
 
 /**
- * 字典数据表 sys_dict_data
+ * 字典数据表 cost_dict_data
  *
  * @author ruoyi
  */
-public class SysDictData extends BaseEntity {
+@TableName("cost_dict_data")
+public class CostDictData extends BaseEntity {
     private static final long serialVersionUID = 1L;
 
     /**

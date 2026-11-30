@@ -118,7 +118,7 @@ cost_platform_lite/
 1. 计费表名、字段名和业务编码与母体保持一致，不新建 `lite_*` 或 `billing_*` 平行实体。
 2. 嵌入模式的宿主只引入数据库匹配的 `cost-lite-starter-mysql` 或 `cost-lite-starter-oracle`；专用库配置或宿主数据源复用二选一。旧版项目才使用 HTTP Starter + 独立服务，不复制母体 Controller、Service、Mapper 或实体。
 3. 前端适配器同时支持 `runtime` 和 `proxy` 两种部署入口：嵌入 Starter/独立 Jar 使用母体兼容 `runtime` 路由，旧版 HTTP Starter 使用 `proxy` 路由；如宿主已有路径冲突，只需调整前端 `basePath`。
-4. 数据库只初始化轻量运行所需的 `cost_*` 表和母体字典对应的 `sys_dict_type`、`sys_dict_data`，不迁移其他 RuoYi `sys_*` 表或无关业务表；前端下拉直接读取轻量库字典，数据库始终保存母体统一编码。
+4. 数据库只初始化轻量运行所需的 `cost_*` 表和母体字典对应的 `cost_dict_type`、`cost_dict_data`，不迁移其他 RuoYi `sys_*` 表或无关业务表；前端下拉直接读取轻量库字典，数据库始终保存母体统一编码。
 5. 公式后端接口保留。当前精简工作台已在同一页面提供公式资产维护、试算、版本和回退；直接“公式费目无规则”暂不启用，规则仍负责条件命中，公式负责金额表达式。
 6. 配置工作台仍是首页；单次和批量试算共用试算日志，批量试算以一条批次记录展示并可查看每条输入、费用明细和合计。正式核算和费用查询是可单独挂载的页面，不依赖母体菜单或路由。
 7. Starter/Jar 管理接口继续由宿主权限保护；正式页面复用宿主注入的 CostLiteApi 和登录态，不把管理令牌放到浏览器。正式核算需要初始化可选正式表并打开 `cost.lite.formal-enabled`；OpenApp 不开放正式任务管理。

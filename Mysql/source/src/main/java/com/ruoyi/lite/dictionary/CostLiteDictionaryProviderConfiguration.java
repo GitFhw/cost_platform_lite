@@ -1,8 +1,8 @@
 package com.ruoyi.lite.dictionary;
 
 import com.ruoyi.lite.config.CostLiteProperties;
-import com.ruoyi.system.mapper.SysDictDataMapper;
-import com.ruoyi.system.mapper.SysDictTypeMapper;
+import com.ruoyi.system.mapper.CostDictDataMapper;
+import com.ruoyi.system.mapper.CostDictTypeMapper;
 import com.ruoyi.system.service.cost.dictionary.CostDictionaryProvider;
 import com.costplatform.lite.extension.CostLiteDictionaryProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -14,7 +14,7 @@ import org.springframework.context.annotation.Configuration;
 /**
  * 轻量计费字典默认配置。
  *
- * <p>默认从当前计费数据源中的 {@code sys_dict_type}、{@code sys_dict_data} 读取字典。
+ * <p>默认从当前计费数据源中的 {@code cost_dict_type}、{@code cost_dict_data} 读取字典。
  * 宿主若提供 {@link CostDictionaryProvider}，轻量默认实现不会覆盖宿主实现；
  * 需要简单配置型字典时可显式选择 {@code CONFIG}。</p>
  */
@@ -29,8 +29,8 @@ public class CostLiteDictionaryProviderConfiguration {
     @ConditionalOnMissingBean(CostDictionaryProvider.class)
     public CostDictionaryProvider costLiteSystemDictionaryProvider(
             CostLiteProperties properties,
-            SysDictDataMapper dictDataMapper,
-            SysDictTypeMapper dictTypeMapper) {
+            CostDictDataMapper dictDataMapper,
+            CostDictTypeMapper dictTypeMapper) {
         return new CostLiteSystemDictionaryProvider(properties, dictDataMapper, dictTypeMapper);
     }
 

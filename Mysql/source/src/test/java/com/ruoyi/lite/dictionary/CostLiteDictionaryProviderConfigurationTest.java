@@ -2,8 +2,8 @@ package com.ruoyi.lite.dictionary;
 
 import com.ruoyi.lite.config.CostLiteProperties;
 import com.costplatform.lite.extension.CostLiteDictionaryProvider;
-import com.ruoyi.system.mapper.SysDictDataMapper;
-import com.ruoyi.system.mapper.SysDictTypeMapper;
+import com.ruoyi.system.mapper.CostDictDataMapper;
+import com.ruoyi.system.mapper.CostDictTypeMapper;
 import com.ruoyi.system.service.cost.dictionary.CostDictionaryProvider;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -60,8 +60,8 @@ class CostLiteDictionaryProviderConfigurationTest {
                                 : java.util.Collections.<String, Object>singletonMap(
                                 "cost.lite.dictionary.provider", provider)));
         context.registerBean(CostLiteProperties.class, CostLiteProperties::new);
-        context.registerBean(SysDictDataMapper.class, () -> org.mockito.Mockito.mock(SysDictDataMapper.class));
-        context.registerBean(SysDictTypeMapper.class, () -> org.mockito.Mockito.mock(SysDictTypeMapper.class));
+        context.registerBean(CostDictDataMapper.class, () -> org.mockito.Mockito.mock(CostDictDataMapper.class));
+        context.registerBean(CostDictTypeMapper.class, () -> org.mockito.Mockito.mock(CostDictTypeMapper.class));
         if (hostProvider) {
             context.registerBean(CostDictionaryProvider.class, HostDictionaryProvider::new);
         }

@@ -1,8 +1,8 @@
 package com.ruoyi.lite.dictionary;
 
 import com.ruoyi.lite.config.CostLiteProperties;
-import com.ruoyi.system.mapper.SysDictDataMapper;
-import com.ruoyi.system.mapper.SysDictTypeMapper;
+import com.ruoyi.system.mapper.CostDictDataMapper;
+import com.ruoyi.system.mapper.CostDictTypeMapper;
 import com.ruoyi.system.service.cost.dictionary.CostDictionaryProvider;
 import com.ruoyi.system.service.impl.cost.dictionary.SystemCostDictionaryProvider;
 
@@ -17,8 +17,8 @@ public class CostLiteSystemDictionaryProvider implements CostDictionaryProvider 
     private final CostDictionaryProvider delegate;
 
     public CostLiteSystemDictionaryProvider(CostLiteProperties properties,
-                                            SysDictDataMapper dictDataMapper,
-                                            SysDictTypeMapper dictTypeMapper) {
+                                            CostDictDataMapper dictDataMapper,
+                                            CostDictTypeMapper dictTypeMapper) {
         this.dictionary = properties.getDictionary();
         this.delegate = new SystemCostDictionaryProvider(dictDataMapper, dictTypeMapper);
     }

@@ -2,7 +2,7 @@ package com.ruoyi.common.utils;
 
 import com.alibaba.fastjson2.JSONArray;
 import com.ruoyi.common.constant.CacheConstants;
-import com.ruoyi.common.core.domain.entity.SysDictData;
+import com.ruoyi.common.core.domain.entity.CostDictData;
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.common.utils.spring.SpringUtils;
 
@@ -28,7 +28,7 @@ public class DictUtils {
      * @param key       参数键
      * @param dictDatas 字典数据列表
      */
-    public static void setDictCache(String key, List<SysDictData> dictDatas) {
+    public static void setDictCache(String key, List<CostDictData> dictDatas) {
         SpringUtils.getBean(RedisCache.class).setCacheObject(getCacheKey(key), dictDatas);
     }
 
@@ -39,10 +39,10 @@ public class DictUtils {
      *
      * @return dictDatas 字典数据列表
      */
-    public static List<SysDictData> getDictCache(String key) {
+    public static List<CostDictData> getDictCache(String key) {
         JSONArray arrayCache = SpringUtils.getBean(RedisCache.class).getCacheObject(getCacheKey(key));
         if (StringUtils.isNotNull(arrayCache)) {
-            return arrayCache.toList(SysDictData.class);
+            return arrayCache.toList(CostDictData.class);
         }
         return null;
     }
@@ -87,7 +87,7 @@ public class DictUtils {
      * @return 字典标签
      */
     public static String getDictLabel(String dictType, String dictValue, String separator) {
-        List<SysDictData> datas = getDictCache(dictType);
+        List<CostDictData> datas = getDictCache(dictType);
         if (StringUtils.isNull(datas) || StringUtils.isEmpty(dictValue)) {
             return StringUtils.EMPTY;
         }
@@ -114,7 +114,7 @@ public class DictUtils {
      * @return 字典值
      */
     public static String getDictValue(String dictType, String dictLabel, String separator) {
-        List<SysDictData> datas = getDictCache(dictType);
+        List<CostDictData> datas = getDictCache(dictType);
         if (StringUtils.isNull(datas) || StringUtils.isEmpty(dictLabel)) {
             return StringUtils.EMPTY;
         }
@@ -140,11 +140,11 @@ public class DictUtils {
      */
     public static String getDictValues(String dictType) {
         StringBuilder propertyString = new StringBuilder();
-        List<SysDictData> datas = getDictCache(dictType);
+        List<CostDictData> datas = getDictCache(dictType);
         if (StringUtils.isNull(datas)) {
             return StringUtils.EMPTY;
         }
-        for (SysDictData dict : datas) {
+        for (CostDictData dict : datas) {
             propertyString.append(dict.getDictValue()).append(SEPARATOR);
         }
         return StringUtils.stripEnd(propertyString.toString(), SEPARATOR);
@@ -159,11 +159,11 @@ public class DictUtils {
      */
     public static String getDictLabels(String dictType) {
         StringBuilder propertyString = new StringBuilder();
-        List<SysDictData> datas = getDictCache(dictType);
+        List<CostDictData> datas = getDictCache(dictType);
         if (StringUtils.isNull(datas)) {
             return StringUtils.EMPTY;
         }
-        for (SysDictData dict : datas) {
+        for (CostDictData dict : datas) {
             propertyString.append(dict.getDictLabel()).append(SEPARATOR);
         }
         return StringUtils.stripEnd(propertyString.toString(), SEPARATOR);

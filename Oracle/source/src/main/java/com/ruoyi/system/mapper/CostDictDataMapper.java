@@ -1,6 +1,6 @@
 package com.ruoyi.system.mapper;
 
-import com.ruoyi.common.core.domain.entity.SysDictData;
+import com.ruoyi.common.core.domain.entity.CostDictData;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
@@ -10,7 +10,7 @@ import java.util.List;
  *
  * @author ruoyi
  */
-public interface SysDictDataMapper {
+public interface CostDictDataMapper {
     /**
      * 根据条件分页查询字典数据
      *
@@ -18,7 +18,7 @@ public interface SysDictDataMapper {
      *
      * @return 字典数据集合信息
      */
-    public List<SysDictData> selectDictDataList(SysDictData dictData);
+    public List<CostDictData> selectDictDataList(CostDictData dictData);
 
     /**
      * 根据字典类型查询字典数据
@@ -27,7 +27,7 @@ public interface SysDictDataMapper {
      *
      * @return 字典数据集合信息
      */
-    public List<SysDictData> selectDictDataByType(String dictType);
+    public List<CostDictData> selectDictDataByType(String dictType);
 
     /**
      * 根据字典类型查询全部状态的字典数据。
@@ -38,7 +38,7 @@ public interface SysDictDataMapper {
      * @param dictType 字典类型
      * @return 字典数据集合信息
      */
-    public List<SysDictData> selectAllDictDataByType(String dictType);
+    public List<CostDictData> selectAllDictDataByType(String dictType);
 
     /**
      * 根据字典类型和字典键值查询字典数据信息
@@ -57,7 +57,7 @@ public interface SysDictDataMapper {
      *
      * @return 字典数据
      */
-    public SysDictData selectDictDataById(Long dictCode);
+    public CostDictData selectDictDataById(Long dictCode);
 
     /**
      * 查询字典数据
@@ -93,7 +93,7 @@ public interface SysDictDataMapper {
      *
      * @return 结果
      */
-    public int insertDictData(SysDictData dictData);
+    public int insertDictData(CostDictData dictData);
 
     /**
      * 修改字典数据信息
@@ -102,7 +102,7 @@ public interface SysDictDataMapper {
      *
      * @return 结果
      */
-    public int updateDictData(SysDictData dictData);
+    public int updateDictData(CostDictData dictData);
 
     /**
      * 同步修改字典类型

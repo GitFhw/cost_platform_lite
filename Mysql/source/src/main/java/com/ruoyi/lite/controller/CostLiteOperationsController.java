@@ -40,7 +40,7 @@ public class CostLiteOperationsController extends CostLiteControllerSupport {
             "cost_scene", "cost_fee_item", "cost_variable_group", "cost_variable",
             "cost_fee_variable_rel", "cost_rule", "cost_rule_condition", "cost_rule_tier",
             "cost_formula", "cost_formula_version", "cost_publish_version", "cost_publish_snapshot",
-            "cost_simulation_record", "cost_audit_log", "sys_dict_type", "sys_dict_data");
+            "cost_simulation_record", "cost_audit_log", "cost_dict_type", "cost_dict_data");
     private static final List<String> REQUIRED_FORMAL_TABLES = Arrays.asList(
             "cost_bill_period", "cost_recalc_order", "cost_alarm_record", "cost_access_profile",
             "cost_calc_input_batch", "cost_calc_input_batch_item", "cost_calc_task",

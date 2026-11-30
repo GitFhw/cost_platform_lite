@@ -5,13 +5,13 @@ import com.costplatform.lite.extension.CostLiteOptionPage;
 import com.costplatform.lite.extension.CostLiteOptionProvider;
 import com.costplatform.lite.extension.CostLiteOptionQuery;
 import com.ruoyi.common.core.domain.AjaxResult;
-import com.ruoyi.common.core.domain.entity.SysDictData;
+import com.ruoyi.common.core.domain.entity.CostDictData;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.lite.config.CostLiteProperties;
 import com.ruoyi.lite.web.CostLiteControllerSupport;
 import com.ruoyi.system.domain.cost.CostVariable;
-import com.ruoyi.system.mapper.SysDictDataMapper;
+import com.ruoyi.system.mapper.CostDictDataMapper;
 import com.ruoyi.system.service.cost.ICostVariableService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -34,12 +34,12 @@ public class CostLiteVariableOptionController extends CostLiteControllerSupport 
     private static final String OPTION_BUSINESS_MASTER = "BUSINESS_MASTER";
 
     private final ICostVariableService variableService;
-    private final SysDictDataMapper dictDataMapper;
+    private final CostDictDataMapper dictDataMapper;
     private final List<CostLiteOptionProvider> optionProviders;
 
     public CostLiteVariableOptionController(CostLiteProperties properties,
                                             ICostVariableService variableService,
-                                            SysDictDataMapper dictDataMapper,
+                                            CostDictDataMapper dictDataMapper,
                                             List<CostLiteOptionProvider> optionProviders) {
         super(properties);
         this.variableService = variableService;
@@ -118,13 +118,13 @@ public class CostLiteVariableOptionController extends CostLiteControllerSupport 
         String normalizedKeyword = StringUtils.defaultIfEmpty(StringUtils.trim(keyword), "").toLowerCase(Locale.ROOT);
         // 历史规则可能仍引用已停用编码；返回全量并由前端置灰，新增保存仍由服务端校验启用状态。
         String storageDictType = properties.getDictionary().resolveType(dictType);
-        List<SysDictData> sourceRows = dictDataMapper.selectAllDictDataByType(storageDictType);
+        List<CostDictData> sourceRows = dictDataMapper.selectAllDictDataByType(storageDictType);
         List<CostLiteOption> rows = new ArrayList<>();
         if (sourceRows != null) {
-            List<SysDictData> sortedRows = new ArrayList<>(sourceRows);
-            Collections.sort(sortedRows, new Comparator<SysDictData>() {
+            List<CostDictData> sortedRows = new ArrayList<>(sourceRows);
+            Collections.sort(sortedRows, new Comparator<CostDictData>() {
                 @Override
-                public int compare(SysDictData left, SysDictData right) {
+                public int compare(CostDictData left, CostDictData right) {
                     if (left == null) return right == null ? 0 : 1;
                     if (right == null) return -1;
                     int sortCompare = Long.compare(
@@ -135,7 +135,7 @@ public class CostLiteVariableOptionController extends CostLiteControllerSupport 
                             .compareTo(StringUtils.defaultIfEmpty(right.getDictValue(), ""));
                 }
             });
-            for (SysDictData row : sortedRows) {
+            for (CostDictData row : sortedRows) {
                 if (row == null) {
                     continue;
                 }

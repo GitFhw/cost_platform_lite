@@ -102,7 +102,7 @@ FROM user_tables
 WHERE table_name LIKE 'COST\_%' ESCAPE '\\';
 ```
 
-完整脚本包含配置、试算、正式核算和开放接口所需的 `cost_*` 表，以及页面实际需要的 `sys_dict_type`、`sys_dict_data` 两张字典表；不写入场景、费目、要素、计价规则或业务样本，也不迁移其他 RuoYi `sys_*` 表、账单表或客户业务表。正式页面是否开放由后端功能开关控制。
+完整脚本包含配置、试算、正式核算和开放接口所需的 `cost_*` 表，以及页面实际需要的 `cost_dict_type`、`cost_dict_data` 两张字典表；不写入场景、费目、要素、计价规则或业务样本，也不迁移其他 RuoYi `sys_*` 表、账单表或客户业务表。正式页面是否开放由后端功能开关控制。
 
 ## 4. 启动 Oracle 运行 Jar
 
@@ -485,7 +485,7 @@ Starter 代理对应为 `/cost/logs` 和 `/cost/logs/{simulationId}`。开放令
 - 当前不启用“公式费目无规则”。母体执行链按费目下的规则构造，没有规则的费目会被跳过；发布校验、依赖分析、治理和结果追溯也都是规则边界。让公式费目绕过规则会造成可保存但不可执行，不符合企业级设计。
 - 如果后续确认需要免规则公式费目，应另做母体核心升级，增加明确的费目计价来源/公式绑定语义，并同步改造快照、依赖、执行、治理和追溯，不用 `ruleType=FORMULA` 偷换概念。
 - 定制化新增能力放在插件目录，通过 `COST_LITE_PLUGIN_ENABLED` 和 `COST_LITE_PLUGIN_DIR` 控制；不用的插件可以不部署或关闭。
-- 字典差异优先直接维护当前轻量库的 `sys_dict_type`、`sys_dict_data`；数据库仍保存母体统一编码。只有明确复用宿主字典且不迁移字典表时，才使用宿主 YAML 映射或 `CostDictionaryProvider` 扩展。
+- 字典差异优先直接维护当前轻量库的 `cost_dict_type`、`cost_dict_data`；数据库仍保存母体统一编码。只有明确复用宿主字典且不迁移字典表时，才使用宿主 YAML 映射或 `CostDictionaryProvider` 扩展。
 
 ## 11. 日志、结果与数据边界
 

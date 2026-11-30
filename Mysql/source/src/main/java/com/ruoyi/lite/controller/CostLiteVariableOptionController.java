@@ -1,7 +1,7 @@
 package com.ruoyi.lite.controller;
 
 import com.ruoyi.common.core.domain.AjaxResult;
-import com.ruoyi.common.core.domain.entity.SysDictData;
+import com.ruoyi.common.core.domain.entity.CostDictData;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.costplatform.lite.extension.CostLiteOption;
@@ -11,7 +11,7 @@ import com.costplatform.lite.extension.CostLiteOptionQuery;
 import com.ruoyi.lite.config.CostLiteProperties;
 import com.ruoyi.lite.web.CostLiteControllerSupport;
 import com.ruoyi.system.domain.cost.CostVariable;
-import com.ruoyi.system.mapper.SysDictDataMapper;
+import com.ruoyi.system.mapper.CostDictDataMapper;
 import com.ruoyi.system.service.cost.ICostVariableService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -38,12 +38,12 @@ public class CostLiteVariableOptionController extends CostLiteControllerSupport 
     private static final String OPTION_BUSINESS_MASTER = "BUSINESS_MASTER";
 
     private final ICostVariableService variableService;
-    private final SysDictDataMapper dictDataMapper;
+    private final CostDictDataMapper dictDataMapper;
     private final List<CostLiteOptionProvider> optionProviders;
 
     public CostLiteVariableOptionController(CostLiteProperties properties,
                                             ICostVariableService variableService,
-                                            SysDictDataMapper dictDataMapper,
+                                            CostDictDataMapper dictDataMapper,
                                             List<CostLiteOptionProvider> optionProviders) {
         super(properties);
         this.variableService = variableService;
@@ -121,7 +121,7 @@ public class CostLiteVariableOptionController extends CostLiteControllerSupport 
         String normalizedKeyword = StringUtils.defaultIfEmpty(StringUtils.trim(keyword), "").toLowerCase(Locale.ROOT);
         // 历史规则可能仍引用已停用编码；返回全量并由前端置灰，新增保存仍由服务端校验启用状态。
         String storageDictType = properties.getDictionary().resolveType(dictType);
-        List<SysDictData> sourceRows = dictDataMapper.selectAllDictDataByType(storageDictType);
+        List<CostDictData> sourceRows = dictDataMapper.selectAllDictDataByType(storageDictType);
         List<CostLiteOption> rows = new ArrayList<>();
         if (sourceRows != null) {
             sourceRows.stream()
