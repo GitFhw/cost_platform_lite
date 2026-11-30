@@ -67,7 +67,6 @@ public final class CostDomainConstants {
 
     public static final String DATA_TYPE_NUMBER = CostVariableDataType.NUMBER.code();
     public static final String DATA_TYPE_BOOLEAN = CostVariableDataType.BOOLEAN.code();
-    public static final String DATA_TYPE_JSON = CostVariableDataType.JSON.code();
 
     public static final String ACCESS_SOURCE_TYPE_HTTP_API = CostAccessSourceType.HTTP_API.code();
 

@@ -2992,9 +2992,6 @@ public class CostRunServiceImpl implements ICostRunService {
         if (DATA_TYPE_BOOLEAN.equals(dataType)) {
             return Boolean.TRUE;
         }
-        if (DATA_TYPE_JSON.equals(dataType)) {
-            return new LinkedHashMap<>();
-        }
         return firstNonBlank(variable.variableName, variable.variableCode) + index;
     }
 

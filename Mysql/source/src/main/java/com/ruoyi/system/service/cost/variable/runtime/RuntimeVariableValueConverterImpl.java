@@ -1,6 +1,5 @@
 package com.ruoyi.system.service.cost.variable.runtime;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.system.service.impl.cost.CostRunServiceImpl;
@@ -12,8 +11,6 @@ import java.math.BigDecimal;
 
 @Service
 public class RuntimeVariableValueConverterImpl implements RuntimeVariableValueConverter {
-    private final ObjectMapper objectMapper = new ObjectMapper();
-
     @Override
     public Object convert(Object value, CostRunServiceImpl.RuntimeVariable variable) {
         if (variable == null) {
@@ -27,24 +24,13 @@ public class RuntimeVariableValueConverterImpl implements RuntimeVariableValueCo
         if (DATA_TYPE_BOOLEAN.equalsIgnoreCase(dataType)) {
             return convertBoolean(value == null ? defaultValue : value);
         }
-        if (DATA_TYPE_JSON.equalsIgnoreCase(dataType) && value instanceof String) {
-            return parseJsonToObject(String.valueOf(value));
+        if ("JSON".equalsIgnoreCase(dataType)) {
+            throw new ServiceException("要素[" + variable.variableCode + "]使用的结构化数据类型已取消，请改为配置具体字段要素");
         }
         if (value == null) {
             return defaultValue;
         }
         return value;
-    }
-
-    private Object parseJsonToObject(String json) {
-        if (StringUtils.isEmpty(json)) {
-            return null;
-        }
-        try {
-            return objectMapper.readValue(json, Object.class);
-        } catch (Exception e) {
-            throw new ServiceException("JSON 解析失败：" + e.getMessage());
-        }
     }
 
     private BigDecimal toBigDecimal(Object value) {

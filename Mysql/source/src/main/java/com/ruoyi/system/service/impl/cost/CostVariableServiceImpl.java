@@ -1011,6 +1011,9 @@ public class CostVariableServiceImpl implements ICostVariableService {
     }
 
     private void validateVariableConfig(CostVariable variable) {
+        if ("JSON".equalsIgnoreCase(StringUtils.trim(variable.getDataType()))) {
+            throw new ServiceException("结构化数据要素已取消，请使用具体字段的类型和取值路径");
+        }
         variable.setSourceType(StringUtils.defaultIfEmpty(StringUtils.trim(variable.getSourceType()), "INPUT"));
         normalizeVariableOptionFields(variable);
         validateSceneEnabled(variable.getSceneId(), "变量");

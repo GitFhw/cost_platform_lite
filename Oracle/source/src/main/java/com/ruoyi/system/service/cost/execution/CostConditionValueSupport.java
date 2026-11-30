@@ -49,7 +49,6 @@ public final class CostConditionValueSupport {
         NUMBER,
         TEXT,
         TEMPORAL,
-        JSON,
         UNKNOWN
     }
 
@@ -80,7 +79,7 @@ public final class CostConditionValueSupport {
             return ValueKind.BOOLEAN;
         }
         if ("JSON".equals(type)) {
-            return ValueKind.JSON;
+            return ValueKind.UNKNOWN;
         }
         if (TEXT_TYPES.contains(type) || TEXT_TYPES.contains(variable)) {
             return ValueKind.TEXT;
@@ -121,8 +120,6 @@ public final class CostConditionValueSupport {
                 return Arrays.asList("EQ", "NE", "GT", "GE", "LT", "LE", "BETWEEN").contains(operator);
             case TEXT:
                 return Arrays.asList("EQ", "NE", "IN", "NOT_IN", "CONTAINS_ANY", "CONTAINS_ALL").contains(operator);
-            case JSON:
-                return false;
             default:
                 return Arrays.asList("EQ", "NE").contains(operator);
         }
@@ -140,8 +137,6 @@ public final class CostConditionValueSupport {
                 return "EQ,NE,GT,GE,LT,LE,BETWEEN,IS_NULL,IS_NOT_NULL";
             case TEXT:
                 return "EQ,NE,IN,NOT_IN,CONTAINS_ANY,CONTAINS_ALL,IS_NULL,IS_NOT_NULL";
-            case JSON:
-                return "IS_NULL,IS_NOT_NULL,EXPR";
             default:
                 return "EQ,NE,IS_NULL,IS_NOT_NULL";
         }

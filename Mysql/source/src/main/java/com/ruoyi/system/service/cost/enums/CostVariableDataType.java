@@ -2,8 +2,7 @@ package com.ruoyi.system.service.cost.enums;
 
 public enum CostVariableDataType {
     NUMBER("NUMBER"),
-    BOOLEAN("BOOLEAN"),
-    JSON("JSON");
+    BOOLEAN("BOOLEAN");
 
     private final String code;
 

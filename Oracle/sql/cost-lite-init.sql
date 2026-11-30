@@ -810,7 +810,6 @@ USING (
   UNION ALL SELECT 2, '数值', 'NUMBER', 'cost_variable_data_type', 'success', 'N', '数值数据' FROM dual
   UNION ALL SELECT 3, '布尔', 'BOOLEAN', 'cost_variable_data_type', 'warning', 'N', '布尔数据' FROM dual
   UNION ALL SELECT 4, '日期', 'DATE', 'cost_variable_data_type', 'info', 'N', '日期数据' FROM dual
-  UNION ALL SELECT 5, 'JSON', 'JSON', 'cost_variable_data_type', 'default', 'N', 'JSON 数据' FROM dual
   UNION ALL SELECT 6, '日期时间', 'DATETIME', 'cost_variable_data_type', 'info', 'N', '保留到秒的日期时间' FROM dual
   UNION ALL SELECT 7, '每日时刻', 'TIME_OF_DAY', 'cost_variable_data_type', 'info', 'N', '每日时刻，支持跨午夜时段条件' FROM dual
   UNION ALL SELECT 1, '无鉴权', 'NONE', 'cost_variable_auth_type', 'info', 'Y', '无需鉴权' FROM dual

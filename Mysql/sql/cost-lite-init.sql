@@ -530,7 +530,6 @@ from (
   union all select 2, '数值', 'NUMBER', 'cost_variable_data_type', 'success', 'N', '数值数据'
   union all select 3, '布尔', 'BOOLEAN', 'cost_variable_data_type', 'warning', 'N', '布尔数据'
   union all select 4, '日期', 'DATE', 'cost_variable_data_type', 'info', 'N', '日期数据'
-  union all select 5, 'JSON', 'JSON', 'cost_variable_data_type', 'default', 'N', 'JSON 数据'
   union all select 6, '日期时间', 'DATETIME', 'cost_variable_data_type', 'info', 'N', '保留到秒的日期时间'
   union all select 7, '每日时刻', 'TIME_OF_DAY', 'cost_variable_data_type', 'info', 'N', '每日时刻，支持跨午夜时段条件'
   union all select 1, '无鉴权', 'NONE', 'cost_variable_auth_type', 'info', 'Y', '无需鉴权'
